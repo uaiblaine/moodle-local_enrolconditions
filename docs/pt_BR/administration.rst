@@ -61,4 +61,6 @@ Tarefas agendadas
 
 *Re-check the conditions of existing enrolments* roda de hora em hora e reavalia, em lotes, as inscrições das instâncias com a reavaliação periódica.
 
+As reavaliações por evento rodam em segundo plano, numa tarefa ad hoc que o cron executa logo depois do evento. Quando há uma restauração em andamento num curso que uma condição cita, a tarefa reavalia o usuário mais tarde, até a restauração terminar.
+
 *Delete files of usernames no longer used by any condition* (``enrolcond_userfile``) roda diariamente e apaga, depois de um dia, os arquivos que nenhuma condição usa mais.

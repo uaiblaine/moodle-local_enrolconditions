@@ -128,6 +128,9 @@ class enforcer {
     /** @var array Parsed trees by instance id: ['json' => ?string, 'tree' => ?tree], tree null when invalid. */
     protected array $trees = [];
 
+    /** @var bool Whether a running restore left an enrolment of the last check_user_in_mode() unknown. */
+    protected bool $restorepending = false;
+
     /** @var \core\lock\lock_factory|null Factory of the per-enrolment locks, once needed. */
     protected ?\core\lock\lock_factory $lockfactory = null;
 
@@ -371,7 +374,7 @@ class enforcer {
      *
      * Enrolment methods call it with CHECK_LOGIN from sync_user_enrolments(), passing their own name; the task
      * recheck_user calls it with CHECK_EVENTS. An enrolment whose check throws is reported and skipped, so one
-     * broken instance never blocks a login.
+     * broken instance never blocks a login. has_restore_pending() then tells whether to check the user again later.
      *
      * @param int $userid
      * @param int $mode One of the CHECK_ constants.
@@ -381,6 +384,7 @@ class enforcer {
      */
     public function check_user_in_mode(int $userid, int $mode, ?string $enrol = null, ?\progress_trace $trace = null): array {
         global $DB;
+        $this->restorepending = false;
         [$where, $params] = $this->instances_in_mode_sql($mode, $enrol);
         if (!$params) {
             return [];
@@ -393,6 +397,17 @@ class enforcer {
             $params + ['enforceuserid' => $userid]
         );
         return $this->check_rows($ues, $this->load_instances($ues), $trace);
+    }
+
+    /**
+     * Whether the last check_user_in_mode() left an enrolment unknown because of a restore that is running or about to.
+     *
+     * The login and periodic checks come back by themselves; the check of an event does not, so its task asks this.
+     *
+     * @return bool
+     */
+    public function has_restore_pending(): bool {
+        return $this->restorepending;
     }
 
     /**
@@ -745,8 +760,11 @@ class enforcer {
             if (!$instance) {
                 continue;
             }
+            base::take_restore_found();
             try {
                 $outcome = $this->check_loaded($instance, $ue, $opens[(int) $ue->id] ?? []);
+                $this->restorepending = (base::take_restore_found() && $outcome === self::OUTCOME_UNKNOWN)
+                    || $this->restorepending;
             } catch (\Throwable $e) {
                 if ($DB->is_transaction_started()) {
                     throw $e;

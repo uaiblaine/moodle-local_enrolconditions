@@ -125,12 +125,14 @@ docs/                upstream's documentation (en, pt_BR), export-ignored
   cohort's members, before the record itself: `records_exist('course')` treats `deletioninprogress` as missing,
   `restore_running()` doubts a "no" while core's `backup_controllers` row says a restore is running, and
   `decide_and_write()` calls `reset_existence_cache()` before each of its two evaluations, since cron keeps the
-  request cache for many tasks.
+  request cache for many tasks. No event follows the end of a restore, so `recheck_user` queues itself again (custom
+  data `later`, a part of the task's identity) when `enforcer::has_restore_pending()`; other unknowns are not retried.
 - **A condition throws for every configuration its `validate_config()` refuses on structure** (no dates, an unknown
   operator, an empty value, the site course), without calling it: it queries, and runs once per participant. Reason:
   a restore stores a tree after a structure check only.
 - **A nested group without conditions is evaluated as absent** (`tree::evaluated_root()`), refused by `validate()` when
-  new and accepted when the tree is the stored one. `tree::is_empty()` is the one answer to "no conditions".
+  new and accepted when the tree is the stored one. `tree::is_empty()` is the one answer to "no conditions";
+  a negated group over nothing, the root included, is unknown and never "no conditions".
 - **Nothing may turn an unwritable tree into an empty string**: that means "no conditions" and opens the course.
   `normalise_node()` refuses a configuration `json_encode()` cannot write, and every writer throws.
 - **The map of observed events is keyed by a revision** kept in the same cache, read before the instances are, and purged

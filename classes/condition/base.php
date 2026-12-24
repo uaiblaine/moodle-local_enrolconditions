@@ -33,6 +33,9 @@ use stdClass;
  * @license    https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 abstract class base {
+    /** @var bool Whether a condition found a running restore since the last {@see take_restore_found()}. */
+    private static bool $restorefound = false;
+
     /**
      * Whether the user meets the condition.
      *
@@ -295,6 +298,7 @@ abstract class base {
      * so any restore counts. A row that no process finishes (a restore that crashed) stops counting after a day.
      *
      * A "no" is kept in the request cache with the answers of {@see records_exist()}; a "yes" is not, since it ends.
+     * A "yes" is also what tells the enforcer that an unknown will have an answer later ({@see take_restore_found()}).
      *
      * @param int[] $courseids
      * @return bool
@@ -330,7 +334,22 @@ abstract class base {
                 $cache->set($key, 0);
             }
         }
+        self::$restorefound = self::$restorefound || $running;
         return (bool) $running;
+    }
+
+    /**
+     * Whether {@see restore_running()} found a restore since the last call, in any condition.
+     *
+     * The evaluation turns every exception of a condition into the same "unknown"; this tells the one that ends by
+     * itself, so that a re-check nobody would repeat is queued again.
+     *
+     * @return bool
+     */
+    public static function take_restore_found(): bool {
+        $found = self::$restorefound;
+        self::$restorefound = false;
+        return $found;
     }
 
     /**

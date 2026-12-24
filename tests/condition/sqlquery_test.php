@@ -290,10 +290,52 @@ final class sqlquery_test extends \advanced_testcase {
         }
         $this->assertNull($entry['usernames']);
 
-        // Control: a list as long as the limit is read.
+        // A list as long as the limit is read, and a limit raised counts at once: in a process that knows the old
+        // answer, and in one that finds it in the shared cache.
+        foreach (['this process', 'the shared cache'] as $keeper) {
+            set_config('maxusernames', 1, queries::COMPONENT);
+            queries::reset_caches();
+            try {
+                $met();
+                $this->fail('A list above the limit cannot be evaluated.');
+            } catch (\moodle_exception $e) {
+                $this->assertSame(get_string('errortoomany', queries::COMPONENT, 1), $e->getMessage());
+            }
+            if ($keeper === 'the shared cache') {
+                $this->forget_request();
+            }
+            set_config('maxusernames', 2, queries::COMPONENT);
+            $this->assertTrue($met(), $keeper);
+        }
+    }
+
+    public function test_an_old_too_long_answer_names_its_own_limit(): void {
+        global $DB;
+        $course = $this->getDataGenerator()->create_course();
+        $this->define(1, 'Late', "SELECT username FROM {user} WHERE city = 'Late'");
+        $this->getDataGenerator()->create_user(['city' => 'Late']);
+        $this->getDataGenerator()->create_user(['city' => 'Late']);
+        set_config('cachettl', HOURSECS, queries::COMPONENT);
+        set_config('maxusernames', 1, queries::COMPONENT);
+        $message = function () use ($course): string {
+            try {
+                queries::get_usernames('1', (int) $course->id);
+                return '';
+            } catch (\moodle_exception $e) {
+                return $e->getMessage();
+            }
+        };
+        $toolong = get_string('errortoomany', queries::COMPONENT, 1);
+        $this->assertSame($toolong, $message());
+
+        // Inside a transaction the query cannot run, so the old answer is served as what it is.
         set_config('maxusernames', 2, queries::COMPONENT);
-        queries::reset_caches();
-        $this->assertTrue($met());
+        $transaction = $DB->start_delegated_transaction();
+        $this->assertSame($toolong, $message());
+        $transaction->allow_commit();
+        // Control: outside it the list is read with the limit of now.
+        $this->forget_request();
+        $this->assertSame('', $message());
     }
 
     public function test_a_process_keeps_no_more_than_one_full_list(): void {

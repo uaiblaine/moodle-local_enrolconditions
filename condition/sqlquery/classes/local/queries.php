@@ -62,7 +62,7 @@ class queries {
      */
     public const UNCACHED_TTL = 5;
 
-    /** @var array[] Results by query and course in this process: ['time' => when read, 'usernames' => bool[]]. */
+    /** @var array[] Results by query and course in this process, as {@see read()} gives them. */
     protected static array $results = [];
 
     /** @var int Seconds a request waits for another node's refresh when it has no result to serve meanwhile. */
@@ -253,14 +253,29 @@ class queries {
         $cachekey = self::cache_key($sql, $courseid);
         $ttl = (int) get_config(self::COMPONENT, 'cachettl');
         $entry = self::$results[$cachekey] ?? null;
-        if ($entry === null || $entry['time'] <= time() - ($ttl > 0 ? $ttl : self::UNCACHED_TTL)) {
+        if ($entry === null || !self::is_current($entry, $ttl > 0 ? $ttl : self::UNCACHED_TTL)) {
             $entry = $ttl > 0 ? self::get_cached($sql, $courseid, $cachekey, $ttl) : self::read($sql, $courseid);
             self::remember($cachekey, $entry);
         }
         if ($entry['usernames'] === null) {
-            throw new \moodle_exception('errortoomany', self::COMPONENT, '', self::get_max_usernames());
+            throw new \moodle_exception('errortoomany', self::COMPONENT, '', $entry['max']);
         }
         return $entry['usernames'];
+    }
+
+    /**
+     * Whether an entry still answers: young enough and, when it says the list is too long, read with a limit at least as
+     * high as the one of now. An administrator who raises the limit does not wait for the cache time.
+     *
+     * @param array $entry
+     * @param int $ttl Seconds an entry is kept.
+     * @return bool
+     */
+    protected static function is_current(array $entry, int $ttl): bool {
+        if ($entry['usernames'] === null && $entry['max'] < self::get_max_usernames()) {
+            return false;
+        }
+        return $entry['time'] > time() - $ttl;
     }
 
     /**
@@ -286,13 +301,14 @@ class queries {
      *
      * @param string $sql
      * @param int $courseid
-     * @return array ['time' => when it was read, 'usernames' => bool[], null when the list is longer than allowed].
+     * @return array ['time' => when it was read, 'usernames' => bool[], null when the list is longer than allowed,
+     *     'max' => the limit it was read with].
      * @throws \moodle_exception
      */
     protected static function read(string $sql, int $courseid): array {
         $max = self::get_max_usernames();
         [$usernames, $rows] = self::fetch($sql, $courseid, $max + 1);
-        return ['time' => time(), 'usernames' => $rows > $max ? null : $usernames];
+        return ['time' => time(), 'usernames' => $rows > $max ? null : $usernames, 'max' => $max];
     }
 
     /**
@@ -302,15 +318,15 @@ class queries {
      * @param int $courseid
      * @param string $cachekey
      * @param int $ttl Configured cache time, in seconds.
-     * @return array Entry of the cache: ['time' => when it was read, 'usernames' => bool[], or null when the list is too
-     *     long, kept as well so that the query does not run on every check].
+     * @return array Entry of the cache, as {@see read()} gives it; a list that is too long is kept as well, so that the
+     *     query does not run on every check.
      * @throws \moodle_exception
      */
     protected static function get_cached(string $sql, int $courseid, string $cachekey, int $ttl): array {
         global $DB;
         $cache = \cache::make(self::COMPONENT, 'results');
         $cached = $cache->get($cachekey);
-        if ($cached !== false && $cached['time'] > time() - $ttl) {
+        if ($cached !== false && self::is_current($cached, $ttl)) {
             return $cached;
         }
         if ($cached !== false && $DB->is_transaction_started()) {
@@ -331,7 +347,7 @@ class queries {
         try {
             // The request that held the lock may have refreshed it meanwhile.
             $fresh = $cache->get($cachekey);
-            if ($fresh !== false && $fresh['time'] > time() - $ttl) {
+            if ($fresh !== false && self::is_current($fresh, $ttl)) {
                 return $fresh;
             }
             try {

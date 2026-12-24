@@ -66,6 +66,6 @@ Scheduled tasks
 
 *Delete the condition records of enrolments that no longer exist* runs daily and removes the records of enrolments deleted without an event (for example, when an enrolment method is uninstalled).
 
-The re-checks on events run in the background: an event observed by the conditions queues an ad hoc task *Re-check the enrolments of a user after a change the conditions depend on*, which cron runs shortly after. Changes made by these tasks can queue further ones, at most five levels deep, so instances whose conditions depend on each other cannot keep changing each other.
+The re-checks on events run in the background: an event observed by the conditions queues an ad hoc task *Re-check the enrolments of a user after a change the conditions depend on*, which cron runs shortly after. Changes made by these tasks can queue further ones, at most five levels deep, so instances whose conditions depend on each other cannot keep changing each other. When a restore is running in a course a condition names, the task checks the user again later, until the restore ends.
 
 *Delete files of usernames no longer used by any condition* (``enrolcond_userfile``) runs daily and deletes, after one day, the files that no condition uses any more.

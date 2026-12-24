@@ -149,13 +149,17 @@ class tree {
     /**
      * Whether the tree has no conditions, so that everybody meets it.
      *
-     * Groups without conditions do not count. A tree made only of them is empty too, unless one is negated: "must
-     * not [nothing]" asks for something nobody can read, so that tree is not empty and evaluates to unknown.
+     * Groups without conditions do not count. A tree made only of them is empty too, unless one is negated, the root
+     * included: "must not [nothing]" asks for something nobody can read, so that tree is not empty and evaluates to
+     * unknown. A root with nothing in it at all is always empty.
      *
      * @return bool
      */
     public function is_empty(): bool {
-        return !$this->evaluated_root()['children'] && !self::has_negated_group($this->root);
+        if (!$this->root['children']) {
+            return true;
+        }
+        return !$this->evaluated_root()['children'] && !$this->root['negate'] && !self::has_negated_group($this->root);
     }
 
     /**
@@ -188,7 +192,7 @@ class tree {
     }
 
     /**
-     * Whether a group holds a negated group, at any depth.
+     * Whether a group holds a negated group, at any depth; its own negation does not count.
      *
      * @param array $group
      * @return bool

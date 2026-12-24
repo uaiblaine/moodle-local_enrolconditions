@@ -26,7 +26,8 @@ background command, never inside a subagent. Run `--dry-run` after any refactor 
 - **F**: the dialog and the editor summary asking the access check.
 - **C, R, V, M, S, X**: conditions (`check_access()`, a missing record is unknown, `restore_config()`), the userfile
   privacy provider and file ids, the cleanup task's tree reading, sqlquery caching, locking and list size, the event-map purge.
-- **W**: a course or cohort that is being deleted or restored never makes anybody "not met".
+- **W**: a course or cohort that is being deleted or restored never makes anybody "not met", and the check of an event
+  that a restore left unknown comes back.
 - **Q**: whose events queue a task, the revision of the event map, reads from the primary database.
 - **G**: groups without conditions, and trees and configurations that cannot be read or written.
 

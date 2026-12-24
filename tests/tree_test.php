@@ -113,6 +113,7 @@ final class tree_test extends \advanced_testcase {
             'only empty groups' => [self::group('and', [self::group('or', [self::group('and', [])])]), true],
             'only a negated empty group' => [self::group('and', [self::group('and', [], true)]), null],
             'only a negated empty group, deeper' => [self::group('or', [self::group('and', [self::group('and', [], true)])]), null],
+            'negated root with only an empty group' => [self::group('and', [self::group('and', [])], true), null],
             'negated unknown stays unknown' => [self::group('and', [self::group('and', [$unknown], true)]), null],
         ];
     }
@@ -181,6 +182,11 @@ final class tree_test extends \advanced_testcase {
         $negated = tree::from_array(self::group('and', [self::group('or', [], true)]));
         $this->assertFalse($negated->is_empty());
         $this->assertSame($negated->to_array(), tree::from_json($negated->to_json())->to_array());
+        // A root with nothing in it is no conditions, negated or not; one negated over empty groups is not.
+        $this->assertTrue(tree::from_array(self::group('and', [], true))->is_empty());
+        $negatedroot = tree::from_array(self::group('and', [self::group('or', [])], true));
+        $this->assertFalse($negatedroot->is_empty());
+        $this->assertSame($negatedroot->to_array(), tree::from_json($negatedroot->to_json())->to_array());
         // Control: a group with a condition counts, and the stored tree keeps the empty group beside it.
         $tree = tree::from_array(self::group('and', [self::group('or', [self::cond([1])]), self::group('or', [])]));
         $this->assertFalse($tree->is_empty());
