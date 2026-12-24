@@ -15,7 +15,7 @@ Each condition is met, not met or **unknown**. A condition is unknown when it ca
 
 The plugin that uses the tree decides what unknown means. ``enrol_conditional`` refuses new self enrolments and takes no action on existing ones.
 
-Users who do not meet the tree see which conditions are missing, including the groups (*You must meet at least one of the following:*).
+Users who do not meet the tree see which conditions are missing, including the groups (*You must meet at least one of the following:*, and *All of the following:* for a group of *all* that is one of the alternatives).
 
 .. figure:: ../img/student-cannot-enrol.png
    :alt: Enrolment page explaining which conditions the user does not meet.

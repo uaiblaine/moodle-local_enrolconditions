@@ -106,6 +106,7 @@ $string['editorunknowntype'] = 'The condition type "{$a}" is not installed. Self
 $string['eventconditionsnotmet'] = 'Enrolment conditions no longer met';
 $string['eventuserenrolmentreactivated'] = 'User enrolment reactivated by conditions';
 $string['eventuserenrolmentsuspended'] = 'User enrolment suspended by conditions';
+$string['failureallof'] = 'All of the following:';
 $string['failuredescription'] = 'A condition is not met.';
 $string['failurenot'] = 'You must not meet this condition: {$a}';
 $string['failurenotgroup'] = 'You must not meet a group of conditions that this course excludes.';

@@ -106,6 +106,7 @@ $string['editorunknowntype'] = 'O tipo de condição "{$a}" não está instalado
 $string['eventconditionsnotmet'] = 'Condições de inscrição não mais atendidas';
 $string['eventuserenrolmentreactivated'] = 'Inscrição de usuário reativada pelas condições';
 $string['eventuserenrolmentsuspended'] = 'Inscrição de usuário suspensa pelas condições';
+$string['failureallof'] = 'Todas as seguintes:';
 $string['failuredescription'] = 'Uma condição não foi atendida.';
 $string['failurenot'] = 'Você não deve atender a esta condição: {$a}';
 $string['failurenotgroup'] = 'Você não deve atender a um grupo de condições que este curso exclui.';

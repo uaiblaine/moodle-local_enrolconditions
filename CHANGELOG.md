@@ -15,6 +15,7 @@ All notable changes to the Enrolment conditions plugin will be documented in thi
 - The map of observed events can no longer be stored by one node after another node purged it: its key carries a revision, and the map is purged again once the transaction that changed an instance commits.
 - `enrolcond_sqlquery`: a long cron process no longer reuses a list beyond the time set in *Keep results for*. With 0 the query runs on every check, except that one process reuses a result for up to 5 seconds.
 - The explanation shown to a user who may not enrol lists every item by what it asks for. A group marked *Must not be met* said "You meet a group of conditions that must not be met.", which read as the opposite under "these conditions are not met", and said it even when one of its conditions could not be checked; that case now says that a condition can no longer be checked.
+- An *All of these* group inside an *Any of these* group is explained as one alternative, "All of the following:" with its conditions below. They were listed among the alternatives, as if one of them were enough, and an *Any of these* group that holds only such a group said that one was enough too.
 - On a site with database read replicas, the enforcer and the re-checks on events read the tables they decide on from the primary database.
 
 ### Changed

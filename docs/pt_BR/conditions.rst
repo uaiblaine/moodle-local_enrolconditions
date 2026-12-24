@@ -15,7 +15,7 @@ Cada condição é cumprida, não cumprida ou **desconhecida**. Uma condição �
 
 O plugin que usa a árvore decide o que fazer com o desconhecido. O ``enrol_conditional`` recusa novas autoinscrições e não mexe nas inscrições existentes.
 
-Quem não cumpre a árvore vê quais condições faltam, inclusive os grupos (*You must meet at least one of the following:*).
+Quem não cumpre a árvore vê quais condições faltam, inclusive os grupos (*You must meet at least one of the following:*, e *All of the following:* para um grupo de *todas* que é uma das alternativas).
 
 .. figure:: ../img/student-cannot-enrol.png
    :alt: Página de inscrição explicando quais condições o usuário não cumpre.
