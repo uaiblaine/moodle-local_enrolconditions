@@ -376,10 +376,18 @@ class tree {
             return $this->evaluate_condition($node, $userid, $instance, $failures, $enabled);
         }
 
+        // Every item of a list is needed, except where one of several alternatives is enough: there, each alternative
+        // is one item, whatever it lacks.
+        $alternatives = $node['op'] === self::OP_OR && count($node['children']) > 1;
         $childfailures = [];
         $results = [];
         foreach ($node['children'] as $child) {
-            $results[] = $this->evaluate_node($child, $userid, $instance, $childfailures, $enabled);
+            $missing = [];
+            $results[] = $this->evaluate_node($child, $userid, $instance, $missing, $enabled);
+            if ($alternatives && count($missing) > 1) {
+                $missing = [['message' => get_string('failureallof', 'local_enrolconditions'), 'children' => $missing]];
+            }
+            array_push($childfailures, ...$missing);
         }
         if (!$results) {
             $value = true;
@@ -394,8 +402,12 @@ class tree {
 
         if ($value !== true) {
             if ($node['negate']) {
-                $failures[] = ['message' => get_string('failurenotgroup', 'local_enrolconditions'), 'children' => []];
-            } else if ($node['op'] === self::OP_OR && count($childfailures) > 1) {
+                // The group itself is met, or cannot be decided: the explanations of its children do not apply.
+                $message = $value === null
+                    ? get_string('failureunknown', 'local_enrolconditions')
+                    : get_string('failurenotgroup', 'local_enrolconditions');
+                $failures[] = ['message' => $message, 'children' => []];
+            } else if ($alternatives) {
                 $failures[] = ['message' => get_string('failureoneof', 'local_enrolconditions'), 'children' => $childfailures];
             } else {
                 array_push($failures, ...$childfailures);

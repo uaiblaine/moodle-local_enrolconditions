@@ -52,6 +52,9 @@ abstract class base {
     /**
      * Text shown to the user about this condition.
      *
+     * It says what the condition asks for ("You have completed the course X"), never what the user did or lacks: it is
+     * listed under a sentence that says the conditions are not met, and after "You must not meet this condition:".
+     *
      * @param array $config Configuration of this use of the condition.
      * @param bool $met Whether the user meets it; false gives the text shown when self enrolment is refused.
      * @return string Plain text or HTML already formatted for display.

@@ -157,6 +157,113 @@ final class tree_test extends \advanced_testcase {
         $this->assertCount(2, $failures[0]['children']);
     }
 
+    /**
+     * Each item is listed as something not met, so a negated group says what it asks for and not what the user does,
+     * and a negated group that nobody could check says so instead of claiming that the user meets it.
+     */
+    public function test_negated_group_is_explained_by_what_it_asks_for(): void {
+        $instance = (object) ['id' => 1, 'courseid' => 1];
+        $explain = fn(array $group): array => array_column(
+            tree::from_array(self::group('and', [$group]))->evaluate(1, $instance)->get_failures(),
+            'message'
+        );
+        $unknown = ['type' => 'missing', 'negate' => false, 'config' => []];
+
+        $this->assertSame(
+            ['You must not meet a group of conditions that this course excludes.'],
+            $explain(self::group('and', [self::cond([1])], true))
+        );
+        $this->assertSame(
+            ['A condition can no longer be checked. Contact the course teacher.'],
+            $explain(self::group('and', [self::cond([1]), $unknown], true))
+        );
+
+        // Control: an unmet child already decides the negated group, so nothing is explained.
+        $this->assertSame([], $explain(self::group('and', [self::cond([2]), $unknown], true)));
+    }
+
+    /**
+     * Failures as indented lines.
+     *
+     * @param array $failures
+     * @param string $indent
+     * @return string[]
+     */
+    protected static function lines(array $failures, string $indent = ''): array {
+        $lines = [];
+        foreach ($failures as $failure) {
+            array_push($lines, $indent . $failure['message'], ...self::lines($failure['children'], "$indent  "));
+        }
+        return $lines;
+    }
+
+    /**
+     * Trees that user 1 does not meet, with groups inside groups, and what the user reads.
+     *
+     * @return array
+     */
+    public static function nested_explanation_provider(): array {
+        $no = self::cond([2]);
+        $yes = self::cond([1]);
+        $not = self::cond([1], true);
+        $unknown = ['type' => 'missing', 'negate' => false, 'config' => []];
+        $a = 'Not a listed user';
+        $b = 'You must not meet this condition: Listed user';
+        $c = 'A condition can no longer be checked. Contact the course teacher.';
+        $any = 'You must meet at least one of the following:';
+        $all = 'All of the following:';
+        return [
+            'any of (all, one)' => [
+                self::group('or', [self::group('and', [$no, $not]), $unknown]),
+                [$any, "  $all", "    $a", "    $b", "  $c"],
+            ],
+            'any of (all) asks for all' => [self::group('or', [self::group('and', [$no, $not])]), [$a, $b]],
+            'any of (all, all)' => [
+                self::group('or', [self::group('and', [$no, $not]), self::group('and', [$no, $unknown])]),
+                [$any, "  $all", "    $a", "    $b", "  $all", "    $a", "    $c"],
+            ],
+            'any of (any of (all), one)' => [
+                self::group('or', [self::group('or', [self::group('and', [$no, $not])]), $unknown]),
+                [$any, "  $all", "    $a", "    $b", "  $c"],
+            ],
+            'any of (all of (one, any), one)' => [
+                self::group('or', [self::group('and', [$no, self::group('or', [$not, $unknown])]), $no]),
+                [$any, "  $all", "    $a", "    $any", "      $b", "      $c", "  $a"],
+            ],
+            // Controls: only one condition of the group is missing, and a list that already asks for everything.
+            'any of (all with one missing, one)' => [
+                self::group('or', [self::group('and', [$yes, $no]), $not]),
+                [$any, "  $a", "  $b"],
+            ],
+            'all of (all, one)' => [self::group('and', [self::group('and', [$no, $not]), $unknown]), [$a, $b, $c]],
+        ];
+    }
+
+    /**
+     * Every item of a list is needed, and one item under "at least one of the following" is enough: at any depth, each
+     * alternative of an "any" group is one item.
+     *
+     * @param array $root
+     * @param string[] $expected
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('nested_explanation_provider')]
+    public function test_nested_groups_are_explained_by_what_they_ask_for(array $root, array $expected): void {
+        $result = tree::from_array($root)->evaluate(1, (object) ['id' => 1, 'courseid' => 1]);
+        $this->assertSame($expected, self::lines($result->get_failures()));
+    }
+
+    public function test_negated_group_is_explained_by_what_it_asks_for_in_portuguese_too(): void {
+        $string = [];
+        include(__DIR__ . '/../lang/pt_br/local_enrolconditions.php');
+        $this->assertSame('Você não deve atender a um grupo de condições que este curso exclui.', $string['failurenotgroup']);
+    }
+
+    public function test_group_inside_an_any_group_is_explained_in_portuguese_too(): void {
+        $string = [];
+        include(__DIR__ . '/../lang/pt_br/local_enrolconditions.php');
+        $this->assertSame('Todas as seguintes:', $string['failureallof'] ?? null);
+    }
+
     public function test_json_round_trip(): void {
         $root = self::group('and', [self::cond([1]), self::group('or', [self::cond([2], true)], true)]);
         $json = tree::from_array($root)->to_json();

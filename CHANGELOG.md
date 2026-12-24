@@ -14,13 +14,15 @@ All notable changes to the Enrolment conditions plugin will be documented in thi
 - Deleting a course or a cohort no longer suspends or removes the participants of the courses that depend on it. A course marked for deletion counts as missing from the moment core marks it, and somebody found "not enrolled" or "not completed" in a course that a restore is replacing is unknown. A re-check on events that ends that way is queued again, 5 minutes later and then at growing intervals up to an hour, until the restore ends or, when it was abandoned, for a day: an instance that re-checks only on events still acts on who left. Before it suspends, removes or records a failure, the enforcer forgets what the process learnt about which records exist and evaluates the conditions twice.
 - The map of observed events can no longer be stored by one node after another node purged it: its key carries a revision, and the map is purged again once the transaction that changed an instance commits.
 - `enrolcond_sqlquery`: a long cron process no longer reuses a list beyond the time set in *Keep results for*. With 0 the query runs on every check, except that one process reuses a result for up to 5 seconds.
+- The explanation shown to a user who may not enrol lists every item by what it asks for. A group marked *Must not be met* said "You meet a group of conditions that must not be met.", which read as the opposite under "these conditions are not met", and said it even when one of its conditions could not be checked; that case now says that a condition can no longer be checked.
+- An *All of these* group inside an *Any of these* group is explained as one alternative, "All of the following:" with its conditions below. They were listed among the alternatives, as if one of them were enough, and an *Any of these* group that holds only such a group said that one was enough too.
 - On a site with database read replicas, the enforcer and the re-checks on events read the tables they decide on from the primary database.
 
 ### Changed
 - An observed event queues a re-check only when its user is enrolled in an enabled instance that re-checks on events, instead of for every user of the site.
 - `enrolcond_sqlquery`: new setting *Maximum usernames in a list* (`maxusernames`, default 500,000). **A list longer than that is now unknown**: new enrolments through it are refused and existing ones no longer re-checked until the query is narrowed or the limit raised. The settings page refuses such a query when it is saved. A raised limit counts at once, without waiting for *Keep results for*.
 - The help of *When the conditions are no longer met* says that reactivating an enrolment by hand is not an exception to the conditions.
-- Version 2026122400.
+- Version 2026122401.
 - Release zips and GitHub downloads now carry `lang/pt_br`, with every other language in the
   repository: many sites install straight from GitHub. The package for the Moodle plugins
   directory stays English-only and is built apart.
