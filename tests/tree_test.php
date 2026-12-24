@@ -157,6 +157,37 @@ final class tree_test extends \advanced_testcase {
         $this->assertCount(2, $failures[0]['children']);
     }
 
+    /**
+     * Each item is listed as something not met, so a negated group says what it asks for and not what the user does,
+     * and a negated group that nobody could check says so instead of claiming that the user meets it.
+     */
+    public function test_negated_group_is_explained_by_what_it_asks_for(): void {
+        $instance = (object) ['id' => 1, 'courseid' => 1];
+        $explain = fn(array $group): array => array_column(
+            tree::from_array(self::group('and', [$group]))->evaluate(1, $instance)->get_failures(),
+            'message'
+        );
+        $unknown = ['type' => 'missing', 'negate' => false, 'config' => []];
+
+        $this->assertSame(
+            ['You must not meet a group of conditions that this course excludes.'],
+            $explain(self::group('and', [self::cond([1])], true))
+        );
+        $this->assertSame(
+            ['A condition can no longer be checked. Contact the course teacher.'],
+            $explain(self::group('and', [self::cond([1]), $unknown], true))
+        );
+
+        // Control: an unmet child already decides the negated group, so nothing is explained.
+        $this->assertSame([], $explain(self::group('and', [self::cond([2]), $unknown], true)));
+    }
+
+    public function test_negated_group_is_explained_by_what_it_asks_for_in_portuguese_too(): void {
+        $string = [];
+        include(__DIR__ . '/../lang/pt_br/local_enrolconditions.php');
+        $this->assertSame('Você não deve atender a um grupo de condições que este curso exclui.', $string['failurenotgroup']);
+    }
+
     public function test_json_round_trip(): void {
         $root = self::group('and', [self::cond([1]), self::group('or', [self::cond([2], true)], true)]);
         $json = tree::from_array($root)->to_json();

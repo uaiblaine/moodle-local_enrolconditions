@@ -394,7 +394,11 @@ class tree {
 
         if ($value !== true) {
             if ($node['negate']) {
-                $failures[] = ['message' => get_string('failurenotgroup', 'local_enrolconditions'), 'children' => []];
+                // The group itself is met, or cannot be decided: the explanations of its children do not apply.
+                $message = $value === null
+                    ? get_string('failureunknown', 'local_enrolconditions')
+                    : get_string('failurenotgroup', 'local_enrolconditions');
+                $failures[] = ['message' => $message, 'children' => []];
             } else if ($node['op'] === self::OP_OR && count($childfailures) > 1) {
                 $failures[] = ['message' => get_string('failureoneof', 'local_enrolconditions'), 'children' => $childfailures];
             } else {
