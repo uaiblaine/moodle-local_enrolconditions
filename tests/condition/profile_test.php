@@ -56,7 +56,6 @@ final class profile_test extends \advanced_testcase {
             'is empty, filled' => ['email', 'isempty', '', false],
             'is not empty' => ['email', 'isnotempty', '', true],
             'is not empty, empty' => ['department', 'isnotempty', '', false],
-            'unknown operator' => ['email', 'xor', 'x', false],
         ];
     }
 
@@ -143,6 +142,31 @@ final class profile_test extends \advanced_testcase {
         } catch (\moodle_exception $e) {
             $this->assertSame('missingfield', $e->errorcode);
         }
+    }
+
+    public function test_a_comparison_that_cannot_be_read_is_unknown(): void {
+        $this->resetAfterTest();
+        $user = $this->getDataGenerator()->create_user(['email' => 'ana@example.com', 'department' => '']);
+        $config = ['field' => 'email', 'operator' => 'contains', 'value' => 'ana'];
+        $unreadable = [
+            ['operator' => 'xor'] + $config,
+            ['field' => 'email', 'value' => 'ana'],
+            ['value' => ['ana']] + $config,
+        ];
+        foreach (['isequalto', 'contains', 'doesnotcontain', 'startswith', 'endswith'] as $operator) {
+            $unreadable[] = ['operator' => $operator, 'value' => ' '] + $config;
+            $unreadable[] = ['field' => 'department', 'operator' => $operator, 'value' => ''];
+        }
+        foreach ($unreadable as $case) {
+            $this->assertNull($this->tree_value($case, (int) $user->id), json_encode($case));
+            $this->assertNull($this->tree_value($case, (int) $user->id, true), json_encode($case));
+        }
+        // Controls: a comparison with a value answers, and the operators that take none still work.
+        $this->assertTrue($this->tree_value($config, (int) $user->id));
+        $this->assertFalse($this->tree_value($config, (int) $user->id, true));
+        $empty = ['field' => 'department', 'operator' => 'isempty', 'value' => ''];
+        $this->assertTrue($this->tree_value($empty, (int) $user->id));
+        $this->assertFalse($this->tree_value(['operator' => 'isnotempty'] + $empty, (int) $user->id));
     }
 
     public function test_field_outside_the_allowed_list_is_unknown(): void {

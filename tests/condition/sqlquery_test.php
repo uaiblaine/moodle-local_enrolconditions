@@ -97,11 +97,13 @@ final class sqlquery_test extends \advanced_testcase {
         global $DB;
         // The settings page's trial run calls run() directly.
         $transaction = $DB->start_delegated_transaction();
-        try {
-            queries::run('SELECT username FROM {user}', SITEID, 1);
-            $this->fail('Exception expected');
-        } catch (\moodle_exception $e) {
-            $this->assertSame('errortransaction', $e->errorcode);
+        foreach (['run', 'count'] as $method) {
+            try {
+                queries::$method('SELECT username FROM {user}', SITEID);
+                $this->fail('Exception expected');
+            } catch (\moodle_exception $e) {
+                $this->assertSame('errortransaction', $e->errorcode);
+            }
         }
         $transaction->allow_commit();
 
@@ -198,6 +200,116 @@ final class sqlquery_test extends \advanced_testcase {
         set_config('cachettl', 0, queries::COMPONENT);
         queries::reset_caches();
         $this->assertFalse($condition->is_met((int) $user->id, $instance, ['query' => '1']));
+    }
+
+    /**
+     * Makes the results kept in this process older.
+     *
+     * @param int $seconds
+     */
+    protected function age_process_results(int $seconds): void {
+        $property = new \ReflectionProperty(queries::class, 'results');
+        $property->setValue(null, array_map(
+            fn(array $entry): array => ['time' => $entry['time'] - $seconds] + $entry,
+            $property->getValue()
+        ));
+    }
+
+    public function test_a_long_process_does_not_outlive_the_cache_time(): void {
+        global $DB;
+        $course = $this->getDataGenerator()->create_course();
+        $user = $this->getDataGenerator()->create_user();
+        $sql = "SELECT username FROM {user} WHERE city = 'Late'";
+        $this->define(1, 'Late', $sql);
+        $condition = new condition();
+        $met = fn(): bool => $condition->is_met((int) $user->id, (object) ['courseid' => $course->id], ['query' => '1']);
+        $cache = \cache::make(queries::COMPONENT, 'results');
+        $key = queries::cache_key($sql, (int) $course->id);
+
+        set_config('cachettl', HOURSECS, queries::COMPONENT);
+        $this->assertFalse($met());
+        // Another node refreshed the list since. This process keeps its own copy while the cache time lasts.
+        $DB->set_field('user', 'city', 'Late', ['id' => $user->id]);
+        $cache->set($key, ['time' => time(), 'usernames' => [\core_text::strtolower($user->username) => true]]);
+        $this->age_process_results(HOURSECS - MINSECS);
+        $this->assertFalse($met());
+        $this->age_process_results(MINSECS);
+        $this->assertTrue($met());
+
+        // Without a cache time the process keeps the result for a few seconds, so that a scheduled re-check of many
+        // users does not run the query for each one.
+        set_config('cachettl', 0, queries::COMPONENT);
+        $this->forget_request();
+        $this->assertTrue($met());
+        $DB->set_field('user', 'city', '', ['id' => $user->id]);
+        $reads = $DB->perf_get_reads();
+        queries::get_usernames('1', (int) $course->id);
+        $this->assertSame($reads, $DB->perf_get_reads());
+        $this->age_process_results(queries::UNCACHED_TTL);
+        $this->assertFalse($met());
+    }
+
+    public function test_a_list_above_the_limit_is_unknown_and_not_read_again(): void {
+        global $DB;
+        $course = $this->getDataGenerator()->create_course();
+        $user = $this->getDataGenerator()->create_user();
+        $sql = "SELECT username FROM {user} WHERE city = 'Late'";
+        $this->define(1, 'Late', $sql);
+        $condition = new condition();
+        $met = fn(): bool => $condition->is_met((int) $user->id, (object) ['courseid' => $course->id], ['query' => '1']);
+        $key = queries::cache_key($sql, (int) $course->id);
+        $DB->set_field('user', 'city', 'Late', ['id' => $user->id]);
+        $this->getDataGenerator()->create_user(['city' => 'Late']);
+        set_config('maxusernames', 1, queries::COMPONENT);
+
+        foreach ([HOURSECS, 0] as $ttl) {
+            set_config('cachettl', $ttl, queries::COMPONENT);
+            queries::reset_caches();
+            try {
+                $met();
+                $this->fail('A list above the limit cannot be evaluated.');
+            } catch (\moodle_exception $e) {
+                $this->assertSame('errortoomany', $e->errorcode);
+            }
+        }
+        // The answer is cached like a list, so the query does not run on every login.
+        set_config('cachettl', HOURSECS, queries::COMPONENT);
+        queries::reset_caches();
+        for ($i = 0; $i < 2; $i++) {
+            $this->forget_request();
+            $entry = \cache::make(queries::COMPONENT, 'results')->get($key);
+            $this->assertSame($i > 0, $entry !== false);
+            $reads = $DB->perf_get_reads();
+            try {
+                queries::get_usernames('1', (int) $course->id);
+                $this->fail('A list above the limit cannot be read.');
+            } catch (\moodle_exception $e) {
+                $this->assertSame('errortoomany', $e->errorcode);
+            }
+            $this->assertSame($i === 0, $DB->perf_get_reads() > $reads);
+        }
+        $this->assertNull($entry['usernames']);
+
+        // Control: a list as long as the limit is read.
+        set_config('maxusernames', 2, queries::COMPONENT);
+        queries::reset_caches();
+        $this->assertTrue($met());
+    }
+
+    public function test_a_process_keeps_no_more_than_one_full_list(): void {
+        $course = $this->getDataGenerator()->create_course();
+        $this->getDataGenerator()->create_user(['city' => 'Late']);
+        $this->getDataGenerator()->create_user(['city' => 'Late']);
+        $this->define(1, 'Late', "SELECT username FROM {user} WHERE city = 'Late'");
+        $this->define(2, 'Admin', "SELECT username FROM {user} WHERE username = 'admin'");
+        $kept = fn(): int => count((new \ReflectionProperty(queries::class, 'results'))->getValue());
+        foreach ([2 => 1, 3 => 2] as $max => $expected) {
+            set_config('maxusernames', $max, queries::COMPONENT);
+            queries::reset_caches();
+            queries::get_usernames('1', (int) $course->id);
+            $this->assertCount(1, queries::get_usernames('2', (int) $course->id));
+            $this->assertSame($expected, $kept());
+        }
     }
 
     public function test_cache_key_is_per_course_only_with_courseid(): void {
@@ -298,6 +410,16 @@ final class sqlquery_test extends \advanced_testcase {
         $this->assertTrue($setting->validate('SELECT username FROM {user} WHERE id = :courseid'));
         $this->assertSame(get_string('errorselect', queries::COMPONENT), $setting->validate('DELETE FROM {user}'));
         $this->assertStringStartsWith('The query failed', $setting->validate('SELECT nothing FROM {user}'));
+
+        // A list nobody could use is refused when it is saved, not later at an enrolment.
+        $this->getDataGenerator()->create_user();
+        set_config('maxusernames', 2, queries::COMPONENT);
+        $error = get_string('errortoomanysetting', queries::COMPONENT, (object) ['count' => 3, 'max' => 2]);
+        $this->assertSame($error, $setting->validate('SELECT username FROM {user}'));
+        $this->assertTrue($setting->validate("SELECT username FROM {user} WHERE username <> 'guest'"));
+        // A limit that is not a positive number is the default one.
+        set_config('maxusernames', -1, queries::COMPONENT);
+        $this->assertSame(queries::DEFAULT_MAX_USERNAMES, queries::get_max_usernames());
     }
 
     public function test_slots_and_form(): void {

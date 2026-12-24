@@ -39,11 +39,24 @@ class condition extends base {
             // unknown (also after a restore from another site, which leaves id 0) until a teacher fixes it.
             throw new \moodle_exception('missingcourse', 'enrolcond_coursecompleted');
         }
-        return $DB->record_exists_select(
+        if ($courseid === (int) SITEID) {
+            // Nobody completes the site course: validate_config() refuses it, and a restored tree may still name it.
+            throw new \moodle_exception('invalidcourse', 'enrolcond_coursecompleted');
+        }
+        $completed = $DB->record_exists_select(
             'course_completions',
             'userid = :userid AND course = :courseid AND timecompleted IS NOT NULL AND timecompleted > 0',
             ['userid' => $userid, 'courseid' => $courseid]
         );
+        if (!$completed && self::restore_running([$courseid])) {
+            throw new \moodle_exception('courserestoring', 'enrolcond_coursecompleted');
+        }
+        return $completed;
+    }
+
+    #[\Override]
+    public function get_tables(): array {
+        return ['course', 'course_completions', 'backup_controllers'];
     }
 
     #[\Override]

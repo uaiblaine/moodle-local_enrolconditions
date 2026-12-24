@@ -35,6 +35,7 @@ $string['course_help'] = 'O curso que o usuário precisa ter concluído para ate
 **Exemplo**: "Segurança básica", para que só quem concluiu o curso de segurança possa se inscrever no avançado.
 
 Quando "Verificar as condições" inclui "Quando algo de que as condições dependem muda", concluir esse curso verifica de novo as inscrições do usuário logo depois.';
+$string['courserestoring'] = 'O curso desta condição está sendo restaurado; a condição fica indeterminada até o fim da restauração.';
 $string['desc'] = 'Você concluiu o curso {$a}';
 $string['descmissing'] = 'Você concluiu um curso que não existe mais (id {$a})';
 $string['invalidcourse'] = 'Escolha um curso.';

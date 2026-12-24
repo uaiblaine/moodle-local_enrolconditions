@@ -150,6 +150,24 @@ final class editor_test extends \advanced_testcase {
         $_POST = [];
     }
 
+    public function test_a_saved_tree_that_cannot_be_read_is_never_shown_as_an_empty_one(): void {
+        $invalid = '{"op":"xor","children":[]}';
+        $this->assertTrue($this->render_editor_config($invalid)['invalid']);
+
+        // The form comes back with an error in another field, and the saved value with it.
+        $_POST = ['customtext2' => $invalid];
+        $this->assertTrue($this->render_editor_config($invalid)['invalid']);
+        // The teacher chose to replace the conditions: what they submitted is shown.
+        $_POST = ['customtext2' => ''];
+        $this->assertFalse($this->render_editor_config($invalid)['invalid']);
+        $_POST = [];
+
+        // Controls: no conditions, and a tree that can be read.
+        $this->assertFalse($this->render_editor_config(null)['invalid']);
+        $saved = json_encode(['op' => 'and', 'children' => [['type' => 'fake', 'config' => ['userids' => [1]]]]]);
+        $this->assertFalse($this->render_editor_config($saved)['invalid']);
+    }
+
     public function test_editor_export(): void {
         global $PAGE;
         $course = $this->getDataGenerator()->create_course();

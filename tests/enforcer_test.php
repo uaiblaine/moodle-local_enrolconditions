@@ -25,6 +25,8 @@ defined('MOODLE_INTERNAL') || die();
 global $CFG;
 require_once(__DIR__ . '/fixtures/fake_condition.php');
 require_once(__DIR__ . '/fixtures/fake_enforceable.php');
+require_once(__DIR__ . '/fixtures/recording_database.php');
+require_once(__DIR__ . '/fixtures/recording_lock_factory.php');
 require_once(__DIR__ . '/fixtures/refusing_lock_factory.php');
 require_once(__DIR__ . '/fixtures/scripted_condition.php');
 
@@ -254,6 +256,45 @@ final class enforcer_test extends \advanced_testcase {
         enforcer::purge_event_map();
         $this->assertSame(['core\event\user_updated' => [(int) $events->id]], $this->enforcer->get_event_map());
         $this->assertSame([], (new enforcer([]))->get_event_map());
+    }
+
+    public function test_a_map_built_before_a_purge_is_not_served_after_it(): void {
+        $first = $this->create_instance(enforceable::ACTION_SUSPEND, [], enforceable::CHECK_EVENTS);
+        $second = null;
+        // While this node builds the map, another one saves an instance and purges.
+        $slow = new class extends \local_enrolconditions_fake_enforceable {
+            /** @var callable|null Runs once, after the instances were read. */
+            public $during = null;
+
+            #[\Override]
+            public function get_enforcement_tree(\stdClass $instance): ?string {
+                if ($this->during) {
+                    $during = $this->during;
+                    $this->during = null;
+                    $during();
+                }
+                return parent::get_enforcement_tree($instance);
+            }
+        };
+        $slow->during = function () use (&$second): void {
+            $second = $this->create_instance(enforceable::ACTION_SUSPEND, [], enforceable::CHECK_EVENTS);
+        };
+        enforcer::purge_event_map();
+        $event = 'core\event\user_updated';
+        $this->assertSame([(int) $first->id], (new enforcer(['manual' => $slow]))->get_event_map()[$event]);
+        $this->assertNotNull($second);
+
+        $map = $this->enforcer->get_event_map();
+        $this->assertEqualsCanonicalizing([(int) $first->id, (int) $second->id], $map[$event]);
+
+        // Control: with nothing purged meanwhile the map is served from the cache, without reading the instances.
+        $broken = new class extends \local_enrolconditions_fake_enforceable {
+            #[\Override]
+            public function get_enforcement_tree(\stdClass $instance): ?string {
+                throw new \coding_exception('Built again');
+            }
+        };
+        $this->assertSame($map, (new enforcer(['manual' => $broken]))->get_event_map());
     }
 
     public function test_form_submitted_values(): void {
@@ -680,6 +721,60 @@ final class enforcer_test extends \advanced_testcase {
         $this->assertNull($this->ue_status($instance));
     }
 
+    public function test_unknown_closes_no_record(): void {
+        global $DB;
+        // A recorded failure of an enrolment somebody else suspended since, and an action that is now "suspend": a
+        // check that fails closes the record, and writes nothing else that a second evaluation would guard.
+        $instance = $this->create_instance(enforceable::ACTION_NONE, []);
+        $this->assertSame(enforcer::OUTCOME_RECORDED, $this->enforcer->check_user($instance, $this->user->id));
+        $DB->set_field('user_enrolments', 'status', ENROL_USER_SUSPENDED, ['id' => $this->ue($instance)->id]);
+        $DB->set_field('enrol', 'customint8', enforceable::ACTION_SUSPEND, ['id' => $instance->id]);
+        $tree = json_encode(['op' => 'and', 'children' => [['type' => 'date', 'config' => ['to' => time() - HOURSECS]]]]);
+        $DB->set_field('enrol', 'customtext1', $tree, ['id' => $instance->id]);
+        $instance = $DB->get_record('enrol', ['id' => $instance->id], '*', MUST_EXIST);
+
+        set_config('disabled', 1, 'enrolcond_date');
+        $this->assertSame(enforcer::OUTCOME_UNKNOWN, $this->enforcer->check_user($instance, $this->user->id));
+        $this->assertNull($this->states($instance)[0]->timeclosed);
+
+        // Control: enabled, the same failure closes the record.
+        unset_config('disabled', 'enrolcond_date');
+        $this->enforcer->check_user($instance, $this->user->id);
+        $this->assertNotNull($this->states($instance)[0]->timeclosed);
+    }
+
+    public function test_the_decision_under_the_lock_reads_the_primary_database(): void {
+        global $CFG;
+        $instance = $this->create_instance(enforceable::ACTION_SUSPEND, []);
+        $CFG->lock_factory = '\\local_enrolconditions\\recording_lock_factory';
+        $marks = [];
+        recording_lock_factory::$onacquire = function () use (&$marks): void {
+            global $DB;
+            $marks[] = count($DB->log);
+        };
+        try {
+            $log = recording_database::record(fn() => $this->enforcer->check_user($instance, $this->user->id));
+        } finally {
+            unset($CFG->lock_factory);
+            recording_lock_factory::$onacquire = null;
+        }
+        // Control: the check suspended, so the decision was taken under the lock.
+        $this->assertSame(ENROL_USER_SUSPENDED, $this->ue_status($instance));
+        $this->assertCount(1, $marks);
+        // The first thing done with the lock granted, before any read.
+        $first = $log[$marks[0]];
+        $this->assertStringStartsWith('mark ', $first);
+        $tables = explode(',', substr($first, 5));
+        foreach (
+            [
+                'enrol', 'user_enrolments', enforcer::TABLE, 'cohort', 'cohort_members', 'course', 'course_completions',
+                'backup_controllers', 'user', 'user_info_data', 'user_info_field', 'files',
+            ] as $table
+        ) {
+            $this->assertContains($table, $tables);
+        }
+    }
+
     public function test_unknown_explanation_under_the_lock_writes_nothing(): void {
         global $DB;
         // Not met for the check without the lock and the value read under it, unknown for the explanation after.
@@ -696,9 +791,20 @@ final class enforcer_test extends \advanced_testcase {
         $this->assertSame(ENROL_USER_ACTIVE, $this->ue_status($instance));
         $this->assertSame([], $this->states($instance));
 
-        // Control: answering not met every time, the same check suspends.
+        // A removal is evaluated twice as well.
+        $DB->set_field('enrol', 'customint8', enforceable::ACTION_REMOVE, ['id' => $instance->id]);
+        fixtures\scripted_condition::$calls = 0;
+        $this->assertSame(enforcer::OUTCOME_UNKNOWN, $this->enforcer->check_user($instance, $this->user->id));
+        $this->assertDebuggingCalled();
+        $this->assertSame(ENROL_USER_ACTIVE, $this->ue_status($instance));
+
+        // Control: answering not met every time, the same checks suspend and remove.
+        $DB->set_field('enrol', 'customint8', enforceable::ACTION_SUSPEND, ['id' => $instance->id]);
         fixtures\scripted_condition::$calls = -10;
         $this->assertSame(enforcer::OUTCOME_SUSPENDED, $this->enforcer->check_user($instance, $this->user->id));
+        $instance->customint8 = enforceable::ACTION_REMOVE;
+        $DB->set_field('enrol', 'customint8', enforceable::ACTION_REMOVE, ['id' => $instance->id]);
+        $this->assertSame(enforcer::OUTCOME_REMOVED, $this->enforcer->check_user($instance, $this->user->id));
     }
 
     public function test_failing_row_inside_the_callers_transaction_is_rethrown(): void {

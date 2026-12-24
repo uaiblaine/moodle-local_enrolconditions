@@ -26,7 +26,8 @@ defined('MOODLE_INTERNAL') || die();
 
 $definitions = [
     // Events observed by the instances that re-check on events. Purged when an instance of an enforceable
-    // method changes and when a condition type is enabled or disabled; the time to live is a backstop.
+    // method changes and when a condition type is enabled or disabled; the time to live is a backstop. The key
+    // carries a revision that each purge changes, kept in the same cache.
     // No static acceleration: observer::any_event() keeps its own copy per request, and a long cron
     // process must see a purge made on another node.
     'observedevents' => [

@@ -44,6 +44,7 @@ $string['courseids_help'] = 'Os cursos em que o usuário precisa estar inscrito 
 **Exemplo**: "Álgebra I" e "Geometria I", com "Inscrições exigidas" definida como "Todos os cursos", para uma oficina de revisão aberta a quem faz os dois.
 
 Quando "Verificar as condições" inclui "Quando algo de que as condições dependem muda", uma inscrição criada, alterada ou removida nesses cursos verifica de novo as inscrições do usuário logo depois.';
+$string['courserestoring'] = 'Um curso desta condição está sendo restaurado; a condição fica indeterminada até o fim da restauração.';
 $string['descall'] = 'Você está inscrito em todos estes cursos: {$a}';
 $string['descany'] = 'Você está inscrito em pelo menos um destes cursos: {$a}';
 $string['descmissing'] = 'curso que não existe mais (id {$a})';

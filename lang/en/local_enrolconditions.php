@@ -66,7 +66,9 @@ $string['conditionaction_help'] = 'What happens to an enrolment through this met
 
 **Example**: suspend the enrolment, with "Reactivate when the conditions are met again" ticked, for a course open to the members of a cohort: a member removed from the cohort loses access, and gets it back with their work after rejoining.
 
-No effect unless "Check the conditions" has a box ticked besides "When the user enrols (always)". When the result depends on a condition that cannot be evaluated (a disabled or uninstalled condition type, a missing list or file, a list that failed to load), the enrolment never changes. Changing this setting does not undo what was already done.';
+No effect unless "Check the conditions" has a box ticked besides "When the user enrols (always)". When the result depends on a condition that cannot be evaluated (a disabled or uninstalled condition type, a missing list or file, a list that failed to load), the enrolment never changes. Changing this setting does not undo what was already done.
+
+Reactivating the enrolment by hand is not an exception to the conditions: the next re-check suspends or removes it again. For an exception, add a condition that the user meets, or also enrol the user with another method, such as manual enrolment.';
 $string['conditionactionnone'] = 'Nothing (only record it)';
 $string['conditionactionremove'] = 'Remove the enrolment';
 $string['conditionactionsuspend'] = 'Suspend the enrolment';
@@ -92,12 +94,14 @@ $string['editorany'] = 'Any of these';
 $string['editorchoosetype'] = 'Condition type';
 $string['editoredit'] = 'Edit';
 $string['editorempty'] = 'No conditions.';
+$string['editorinvalid'] = 'The saved conditions cannot be read, so nobody can enrol through this method. Saving this form keeps them as they are. To set the conditions again, replace them: once the form is saved, an editor left without conditions lets everybody enrol.';
 $string['editornoscript'] = 'The condition editor needs JavaScript. The saved conditions are kept unchanged.';
 $string['editornot'] = 'Must not be met';
 $string['editornotavailable'] = 'This condition refers to something you cannot use in this course.';
 $string['editoroperator'] = 'How to combine the items of this group';
 $string['editorremove'] = 'Remove';
 $string['editorremovegroup'] = 'Remove group';
+$string['editorreplace'] = 'Replace the conditions';
 $string['editorunknowntype'] = 'The condition type "{$a}" is not installed. Self enrolment is refused while it is in use.';
 $string['eventconditionsnotmet'] = 'Enrolment conditions no longer met';
 $string['eventuserenrolmentreactivated'] = 'User enrolment reactivated by conditions';
@@ -126,6 +130,7 @@ $string['subplugintype_enrolcond'] = 'Condition';
 $string['subplugintype_enrolcond_plural'] = 'Conditions';
 $string['treebadnode'] = 'Invalid node at position {$a}.';
 $string['treeconditionerror'] = '{$a->name}: {$a->error}';
+$string['treeemptygroup'] = 'A group has no conditions. Add a condition to it or remove the group.';
 $string['treeinvalid'] = 'Invalid condition tree: {$a}';
 $string['treeinvalidjson'] = 'The conditions are not valid JSON.';
 $string['treeroot'] = 'root';

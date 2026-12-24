@@ -106,6 +106,8 @@ class recheck_user extends \core\task\adhoc_task {
         if (!$enforcer->get_plugins()) {
             return;
         }
+        // The task may run before the change that raised the event reaches a read replica.
+        enforcer::read_from_primary();
         $trace = new \text_progress_trace();
         $limitreached = observer::during_recheck($depth, function () use ($enforcer, $userid, $trace): void {
             $enforcer->check_user_in_mode($userid, enforceable::CHECK_EVENTS, null, $trace);

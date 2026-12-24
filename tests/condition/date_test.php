@@ -17,6 +17,7 @@
 namespace local_enrolconditions\condition;
 
 use enrolcond_date\condition;
+
 /**
  * Tests of the date condition.
  *
@@ -46,7 +47,6 @@ final class date_test extends \advanced_testcase {
             'until, at' => [['from' => 0, 'to' => 1000], false],
             'period, inside' => [['from' => 900, 'to' => 1100], true],
             'period, after' => [['from' => 800, 'to' => 900], false],
-            'nothing set' => [[], true],
         ];
     }
 
@@ -61,6 +61,40 @@ final class date_test extends \advanced_testcase {
         $condition = new condition();
         $condition->set_now(1000);
         $this->assertSame($expected, $condition->is_met(2, new \stdClass(), $config));
+    }
+
+    /**
+     * Configurations the dialog refuses, which a restored tree may carry.
+     *
+     * @return array
+     */
+    public static function unreadable_provider(): array {
+        return [
+            'nothing set' => [[]],
+            'both off' => [['from' => 0, 'to' => 0]],
+            'ends before it starts' => [['from' => 2000, 'to' => 500]],
+            'ends when it starts' => [['from' => 900, 'to' => 900]],
+        ];
+    }
+
+    /**
+     * A period that cannot be read is unknown, negated or not.
+     *
+     * @param array $config
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('unreadable_provider')]
+    public function test_a_period_that_cannot_be_read_is_unknown(array $config): void {
+        $instance = (object) ['id' => 0, 'courseid' => SITEID];
+        $value = fn(array $config, bool $negate) => \local_enrolconditions\tree::from_array(['op' => 'and', 'children' => [
+            ['type' => 'date', 'negate' => $negate, 'config' => $config],
+        ]])->evaluate(2, $instance)->get_value();
+        foreach ([false, true] as $negate) {
+            $this->assertNull($value($config, $negate));
+            $this->assertDebuggingCalled();
+            // Control: a period that can be read answers.
+            $this->assertSame(!$negate, $value(['from' => 1000], $negate));
+        }
+        $this->assertNotSame([], (new condition())->validate_config($config));
     }
 
     public function test_is_met_with_real_time(): void {

@@ -45,6 +45,7 @@ When "Check the conditions" includes "When something the conditions depend on ch
 $string['invalidfield'] = 'Choose a profile field.';
 $string['invalidoperator'] = 'Choose a comparison.';
 $string['missingfield'] = 'The profile field of this condition no longer exists; a teacher must choose another one.';
+$string['missingvalue'] = 'This condition compares with an empty value; a teacher must enter one.';
 $string['op_contains'] = 'contains';
 $string['op_doesnotcontain'] = 'does not contain';
 $string['op_endswith'] = 'ends with';

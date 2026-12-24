@@ -23,7 +23,10 @@ Number of lists
    Quantas listas podem ser definidas (padrão 3, no máximo 20).
 
 Keep results for
-   Por quanto tempo os usernames devolvidos por uma consulta são reaproveitados antes de ela rodar de novo (padrão 5 minutos; 0 roda a cada avaliação).
+   Por quanto tempo os usernames devolvidos por uma consulta são reaproveitados antes de ela rodar de novo (padrão 5 minutos; 0 roda a cada avaliação, exceto que uma reavaliação agendada reaproveita um resultado por até 5 segundos).
+
+Maximum usernames in a list
+   A maior lista que uma consulta pode devolver (padrão 500.000). Uma lista maior não é lida, a condição dela fica desconhecida, e a consulta é recusada ao salvar as configurações.
 
 Name e Query
    Para cada lista. O nome aparece para os professores e para os usuários que não cumprem a condição; nome vazio desabilita a lista. A consulta é um único ``SELECT`` (ou ``WITH ... SELECT``) que devolve uma coluna chamada ``username``. Use ``{tabela}`` nos nomes de tabela; ``:courseid`` é o curso do método de inscrição.

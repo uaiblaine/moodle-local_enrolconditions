@@ -23,7 +23,10 @@ Number of lists
    How many lists can be defined (default 3, at most 20).
 
 Keep results for
-   How long the usernames returned by a query are reused before it runs again (default 5 minutes; 0 runs it on every check).
+   How long the usernames returned by a query are reused before it runs again (default 5 minutes; 0 runs it on every check, except that a scheduled re-check reuses a result for up to 5 seconds).
+
+Maximum usernames in a list
+   The longest list a query may return (default 500,000). A longer one is not read, its condition is unknown, and the query is refused when the settings are saved.
 
 Name and Query
    For each list. The name is shown to teachers and to users who do not meet the condition; an empty name disables the list. The query is a single ``SELECT`` (or ``WITH ... SELECT``) that returns a column named ``username``. Use ``{table}`` for table names; ``:courseid`` is the course of the enrolment method.

@@ -18,6 +18,7 @@ namespace local_enrolconditions\condition;
 
 use enrolcond_courseenrolled\condition;
 use local_enrolconditions\tree;
+
 /**
  * Tests of the enrolled in a course condition.
  *
@@ -187,6 +188,19 @@ final class courseenrolled_test extends \advanced_testcase {
         // Control: the same site keeps the ids, which evaluate.
         $kept = (new condition())->restore_config(['courseids' => [(int) $course->id]], true);
         $this->assertFalse($this->tree_value($kept, (int) $user->id));
+    }
+
+    public function test_the_site_course_is_unknown(): void {
+        $this->resetAfterTest();
+        $user = $this->getDataGenerator()->create_user();
+        $config = ['courseids' => [(int) SITEID]];
+        $this->assertNotSame([], (new condition())->validate_config($config));
+        $this->assertNull($this->tree_value($config, (int) $user->id));
+        $this->assertNull($this->tree_value($config, (int) $user->id, true));
+        // Control: another course answers.
+        $id = (int) $this->getDataGenerator()->create_course()->id;
+        $config = array_map(fn($value) => is_array($value) ? [$id] : $id, $config);
+        $this->assertFalse($this->tree_value($config, (int) $user->id));
     }
 
     public function test_description(): void {

@@ -169,6 +169,19 @@ abstract class base {
     }
 
     /**
+     * Tables is_met() reads, without the prefix.
+     *
+     * On a site with read replicas a replica may be behind: before a decision that suspends, removes or
+     * reactivates, the enforcer asks the database to read these tables from the primary. The base answers with the
+     * user table, which every condition reads through \core_user.
+     *
+     * @return string[]
+     */
+    public function get_tables(): array {
+        return ['user'];
+    }
+
+    /**
      * Whether the current user may name a course in a condition ({@see check_access()}).
      *
      * Mirrors the rule of core's course form element (MoodleQuickForm_course::setValue(), lib/form/course.php),
@@ -224,7 +237,10 @@ abstract class base {
      *
      * The periodic re-check evaluates one condition for every participant of an instance, so the existence
      * of the cohort, course or field it names is looked up once and kept in a request cache (never shared: a
-     * deletion is seen by the next request). Ids that are not positive do not exist, and neither does an empty
+     * deletion is seen by the next request). Cron runs many tasks in one process, so the enforcer forgets the
+     * answers before every decision that writes ({@see reset_existence_cache()}). A course marked for deletion does
+     * not exist: core removes its completions and enrolments one by one, and its row only at the end.
+     * Ids that are not positive do not exist, and neither does an empty
      * list: a configuration that names no record (what a restore from another site leaves) is not one whose records
      * exist, so callers do not test for it themselves and an empty list is never cached.
      *
@@ -252,7 +268,11 @@ abstract class base {
         }
         if ($unknown) {
             [$insql, $params] = $DB->get_in_or_equal($unknown);
-            $found = $DB->get_fieldset_select($table, 'id', "id $insql", $params);
+            $where = "id $insql";
+            if ($table === 'course') {
+                $where .= ' AND (deletioninprogress IS NULL OR deletioninprogress = 0)';
+            }
+            $found = $DB->get_fieldset_select($table, 'id', $where, $params);
             $found = array_map('intval', $found);
             $all = true;
             foreach ($unknown as $id) {
@@ -266,8 +286,57 @@ abstract class base {
     }
 
     /**
-     * Forgets what {@see records_exist()} and {@see can_reference_course()} know, for code that deletes a record,
-     * or changes what a user may see, and decides again in the same request.
+     * Whether a restore is running, or about to run, into one of some courses.
+     *
+     * A restore that replaces the contents of a course deletes its enrolments and completions and brings them back
+     * later, with nothing on the course row to say so. A condition that finds somebody not enrolled, or a course
+     * not completed, asks this before it answers "not met". The recorded fact is core's row of the operation, the one
+     * \backup_helper::is_async_pending_for_course() reads; whether it deletes first is only in its serialised plan,
+     * so any restore counts. A row that no process finishes (a restore that crashed) stops counting after a day.
+     *
+     * A "no" is kept in the request cache with the answers of {@see records_exist()}; a "yes" is not, since it ends.
+     *
+     * @param int[] $courseids
+     * @return bool
+     */
+    protected static function restore_running(array $courseids): bool {
+        global $CFG, $DB;
+        if (!$courseids) {
+            return false;
+        }
+        sort($courseids);
+        $cache = self::existence_cache();
+        $key = 'restore_' . sha1(implode(',', $courseids));
+        $running = $cache->get($key);
+        if ($running === false) {
+            require_once($CFG->dirroot . '/backup/util/interfaces/checksumable.class.php');
+            require_once($CFG->dirroot . '/backup/backup.class.php');
+            [$insql, $params] = $DB->get_in_or_equal($courseids, SQL_PARAMS_NAMED, 'course');
+            $since = time() - DAYSECS;
+            $running = $DB->record_exists_select(
+                'backup_controllers',
+                "type = :type AND itemid $insql AND operation = :operation AND status >= :from AND status < :until
+                    AND (timecreated > :created OR timemodified > :modified)",
+                $params + [
+                    'type' => \backup::TYPE_1COURSE,
+                    'operation' => \backup::OPERATION_RESTORE,
+                    'from' => \backup::STATUS_NEED_PRECHECK,
+                    'until' => \backup::STATUS_FINISHED_ERR,
+                    'created' => $since,
+                    'modified' => $since,
+                ]
+            );
+            if (!$running) {
+                $cache->set($key, 0);
+            }
+        }
+        return (bool) $running;
+    }
+
+    /**
+     * Forgets what {@see records_exist()}, {@see restore_running()} and {@see can_reference_course()} know, for code
+     * that deletes a record, or changes what a user may see, and decides again in the same request, and for the
+     * enforcer, before it decides to write.
      */
     public static function reset_existence_cache(): void {
         self::existence_cache()->purge();

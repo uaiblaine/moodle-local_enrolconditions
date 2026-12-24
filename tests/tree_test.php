@@ -102,6 +102,17 @@ final class tree_test extends \advanced_testcase {
             'unknown and true' => [self::group('and', [$unknown, $yes]), null],
             'unknown or true' => [self::group('or', [$unknown, $yes]), true],
             'unknown or false' => [self::group('or', [$unknown, $no]), null],
+            'any with an empty group' => [self::group('or', [$no, self::group('and', [])]), false],
+            'any with a negated empty group' => [self::group('or', [$no, self::group('and', [], true)]), false],
+            'any with an empty group inside a group' => [
+                self::group('or', [$no, self::group('and', [self::group('or', [])])]),
+                false,
+            ],
+            'all with a negated empty group' => [self::group('and', [$yes, self::group('and', [], true)]), true],
+            'all with an empty group' => [self::group('and', [$no, self::group('or', [])]), false],
+            'only empty groups' => [self::group('and', [self::group('or', [self::group('and', [])])]), true],
+            'only a negated empty group' => [self::group('and', [self::group('and', [], true)]), null],
+            'only a negated empty group, deeper' => [self::group('or', [self::group('and', [self::group('and', [], true)])]), null],
             'negated unknown stays unknown' => [self::group('and', [self::group('and', [$unknown], true)]), null],
         ];
     }
@@ -163,6 +174,46 @@ final class tree_test extends \advanced_testcase {
         $this->assertTrue(tree::from_json('')->is_empty());
         $this->assertNull(tree::from_json('{"op":"and","children":[]}')->to_json());
         $this->assertTrue(tree::empty()->evaluate(1, (object) ['id' => 1])->is_met());
+
+        // Nested groups without conditions are no conditions either, unless one is negated.
+        $this->assertTrue(tree::from_array(self::group('and', [self::group('or', [])]))->is_empty());
+        $this->assertNull(tree::from_array(self::group('and', [self::group('or', [])]))->to_json());
+        $negated = tree::from_array(self::group('and', [self::group('or', [], true)]));
+        $this->assertFalse($negated->is_empty());
+        $this->assertSame($negated->to_array(), tree::from_json($negated->to_json())->to_array());
+        // Control: a group with a condition counts, and the stored tree keeps the empty group beside it.
+        $tree = tree::from_array(self::group('and', [self::group('or', [self::cond([1])]), self::group('or', [])]));
+        $this->assertFalse($tree->is_empty());
+        $this->assertCount(2, tree::from_json($tree->to_json())->to_array()['children']);
+    }
+
+    public function test_validate_refuses_an_empty_group(): void {
+        $error = get_string('treeemptygroup', 'local_enrolconditions');
+        $tree = tree::from_array(self::group('or', [self::cond([1]), self::group('and', [])]));
+        $this->assertSame([$error], $tree->validate());
+        $this->assertSame([$error], tree::from_array(self::group('and', [self::group('and', [])]))->validate());
+        // Any change to a stored tree asks to fix it; the same tree sent back does not.
+        $previous = tree::from_array(self::group('or', [self::cond([2]), self::group('and', [])]));
+        $this->assertSame([$error], $tree->validate([], null, $previous));
+        $this->assertSame([], $tree->validate([], null, tree::from_json($tree->to_json())));
+
+        // Controls: the empty root is "no conditions", and a group with a condition is accepted.
+        $this->assertSame([], tree::empty()->validate());
+        $this->assertSame([], tree::from_array(self::group('or', [self::group('and', [self::cond([1])])]))->validate());
+    }
+
+    public function test_a_tree_that_cannot_be_written_is_never_no_conditions(): void {
+        // A configuration changed after the tree was read, by a condition or a privacy provider.
+        $tree = tree::from_array(self::group('and', [self::cond([1])]));
+        $changed = $tree->with_conditions(fn(array $node): array => ['config' => ['userids' => [INF]]] + $node);
+        try {
+            $changed->to_json();
+            $this->fail('The tree cannot be written.');
+        } catch (\JsonException $e) {
+            $this->assertSame(JSON_ERROR_INF_OR_NAN, $e->getCode());
+        }
+        // Control: the tree as it was read is written.
+        $this->assertStringContainsString('fake', $tree->to_json());
     }
 
     /**
@@ -180,6 +231,9 @@ final class tree_test extends \advanced_testcase {
             'children not list' => ['{"op":"and","children":{"a":1}}'],
             'bad type' => ['{"op":"and","children":[{"type":"Fake!","config":{}}]}'],
             'config not object' => ['{"op":"and","children":[{"type":"fake","config":"x"}]}'],
+            'number beyond the range of a float' => ['{"op":"and","children":[{"type":"fake","config":{"x":[1e999]}}]}'],
+            'configuration too deep' => ['{"op":"and","children":[{"type":"fake","config":{"x":'
+                . str_repeat('[', 100) . str_repeat(']', 100) . '}}]}'],
             'extra key' => ['{"op":"and","children":[],"evil":1}'],
             'too deep' => ['{"op":"and","children":[{"op":"and","children":[{"op":"and","children":[{"op":"and","children":'
                 . '[{"op":"and","children":[{"op":"and","children":[]}]}]}]}]}]}'],

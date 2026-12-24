@@ -129,14 +129,21 @@ class condition extends \local_enrolconditions\condition\base {
             throw new \moodle_exception('missingfield', 'enrolcond_profile');
         }
         $value = core_text::strtolower(trim($value));
-        $expected = core_text::strtolower(trim((string) ($config['value'] ?? '')));
-        switch ($config['operator'] ?? '') {
+        $operator = $config['operator'] ?? '';
+        $expected = $config['value'] ?? '';
+        $expected = is_scalar($expected) ? core_text::strtolower(trim((string) $expected)) : '';
+        if ($expected === '' && !in_array($operator, self::OPS_WITHOUT_VALUE, true)) {
+            // Refused by validate_config(), but a restored tree may carry it: every text contains, starts with and
+            // ends with nothing, so it is unknown rather than met by everybody.
+            throw new \moodle_exception('missingvalue', 'enrolcond_profile');
+        }
+        switch ($operator) {
             case self::OP_EQUALS:
                 return $value === $expected;
             case self::OP_CONTAINS:
-                return $expected === '' || str_contains($value, $expected);
+                return str_contains($value, $expected);
             case self::OP_NOT_CONTAINS:
-                return $expected === '' || !str_contains($value, $expected);
+                return !str_contains($value, $expected);
             case self::OP_STARTS:
                 return str_starts_with($value, $expected);
             case self::OP_ENDS:
@@ -146,7 +153,13 @@ class condition extends \local_enrolconditions\condition\base {
             case self::OP_NOT_EMPTY:
                 return $value !== '';
         }
-        return false;
+        // An operator this version does not know: unknown, never "not met", which negated would be met by everybody.
+        throw new \moodle_exception('invalidoperator', 'enrolcond_profile');
+    }
+
+    #[\Override]
+    public function get_tables(): array {
+        return ['user', 'user_info_data', 'user_info_field', 'user_info_category'];
     }
 
     #[\Override]
