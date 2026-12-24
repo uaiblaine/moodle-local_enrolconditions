@@ -24,7 +24,7 @@ global $CFG;
 require_once($CFG->libdir . '/adminlib.php');
 
 /**
- * Admin setting with the SQL of a query: checks the text and runs it once before saving.
+ * Admin setting with the SQL of a query: checks the text, runs it once and refuses a list that is too long to use.
  *
  * @package    enrolcond_sqlquery
  * @copyright  2026 Kelson Medeiros <kelsoncm@gmail.com>
@@ -53,9 +53,13 @@ class setting_query extends \admin_setting_configtextarea {
             return $error;
         }
         try {
-            queries::run($data, SITEID, 1);
+            $count = queries::count($data, SITEID);
         } catch (\Throwable $e) {
             return get_string('errorrun', queries::COMPONENT, $e->getMessage());
+        }
+        $max = queries::get_max_usernames();
+        if ($count > $max) {
+            return get_string('errortoomanysetting', queries::COMPONENT, (object) ['count' => $count, 'max' => $max]);
         }
         return true;
     }

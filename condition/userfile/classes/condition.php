@@ -119,6 +119,11 @@ class condition extends \local_enrolconditions\condition\base {
     }
 
     #[\Override]
+    public function get_tables(): array {
+        return ['user', 'files'];
+    }
+
+    #[\Override]
     public function get_description(array $config, bool $met): string {
         return get_string('desc', self::COMPONENT, (object) [
             'filename' => s((string) ($config['filename'] ?? '')),

@@ -57,12 +57,12 @@ Conditions included
 Writing a condition
 -------------------
 
-Extend `\local_enrolconditions\condition\base` and implement `is_met()`, `get_description()`, `config_form_definition()`, `config_from_form_data()` and `validate_config()`. Optional methods: `config_to_form_data()`, `config_form_validation()`, `get_observed_events()` (events after which enrolments are checked again), `restore_config()` (ids that do not survive a restore on another site) and `config_after_submission()` (data kept outside the configuration, such as files).
+Extend `\local_enrolconditions\condition\base` and implement `is_met()`, `get_description()`, `config_form_definition()`, `config_from_form_data()` and `validate_config()`. Optional methods: `config_to_form_data()`, `config_form_validation()`, `get_observed_events()` (events after which enrolments are checked again), `restore_config()` (ids that do not survive a restore on another site), `get_tables()` (the tables `is_met()` reads, so that a site with read replicas decides on the primary database) and `config_after_submission()` (data kept outside the configuration, such as files).
 
 - As a subplugin: `condition/<name>/classes/condition.php`, class `enrolcond_<name>\condition`.
 - From any plugin: register a callback for `\local_enrolconditions\hook\collect_conditions` in `db/hooks.php` and call `$hook->add_condition(new \<component>\my_condition())`. The type returned by `get_type()` must start with the component.
 
-`is_met()` may throw an exception when it cannot decide: the condition is then *unknown*, which blocks new enrolments but never suspends anybody.
+`is_met()` may throw an exception when it cannot decide: the condition is then *unknown*, which blocks new enrolments but never suspends anybody. Throw as well for a configuration it cannot read: a restore keeps a tree after checking its structure only.
 
 
 Capabilities
@@ -83,7 +83,8 @@ Under *Site administration > Plugins > Enrolments > Enrolment conditions*:
 *List from a query* (`enrolcond_sqlquery`), a page of its own under the same folder:
 
 - `enrolcond_sqlquery/slots`: how many query slots the page shows.
-- `enrolcond_sqlquery/cachettl` (default 5 minutes): how long the usernames a query returned are cached.
+- `enrolcond_sqlquery/cachettl` (default 5 minutes): how long the usernames a query returned are cached. With 0 the query runs on every check, except that a process reuses a result for up to 5 seconds.
+- `enrolcond_sqlquery/maxusernames` (default 500,000): the longest list a query may return. Every check of one user reads the whole list into memory; the condition of a longer list is unknown, and the settings page refuses the query. A raised limit counts at once, whatever `cachettl` says.
 - `enrolcond_sqlquery/query<N>name` and `enrolcond_sqlquery/query<N>sql`, for each slot: the name teachers see and the SQL the administrator defines. The query runs as a read-only `SELECT` that returns usernames.
 
 
@@ -92,10 +93,10 @@ Scheduled tasks and caches
 
 - `\local_enrolconditions\task\check_conditions`: runs at a random minute of every hour, re-checks the enrolments of the instances that use the periodic mode and applies the action chosen on each instance. It works instance by instance and user by user within its time limit, and keeps its position in the plugin setting `periodicposition`.
 - `\local_enrolconditions\task\purge_orphan_states`: runs once a day, deletes the state records whose user enrolment or enrolment instance no longer exists.
-- Adhoc task `\local_enrolconditions\task\recheck_user`: queued by the observer, one per user, when an event of the "events" check mode fires; the enrolment changes when this task runs, not in the request that fired the event. A task queued by a task goes one level deeper, up to 5, so two instances that depend on each other cannot loop.
+- Adhoc task `\local_enrolconditions\task\recheck_user`: queued by the observer, one per user, when an event of the "events" check mode fires for a user enrolled in an instance with that mode; the enrolment changes when this task runs, not in the request that fired the event. A task queued by a task goes one level deeper, up to 5, so two instances that depend on each other cannot loop. While a restore is running in a course a condition names, somebody missing from it is unknown: the task then queues the check again, after 5 minutes and at growing intervals up to an hour, until the restore ends (one that was abandoned stops counting after a day).
 - Locks: the enforcer takes a lock per user enrolment through `\core\lock\lock_config` before it records or reverts a suspension. A cluster needs a lock factory shared by every node, which core's default (database) factory is.
 - `\enrolcond_userfile\task\cleanup_files`: runs once a day, deletes the username files that no condition refers to any more (files younger than a day are kept; a file named by a stored tree that cannot be evaluated, such as one that does not validate or one of a method that is not installed, is kept too).
-- Cache `local_enrolconditions/observedevents` (application, time to live one hour as a backstop): the events observed by the instances that re-check on events; purged when an instance changes.
+- Cache `local_enrolconditions/observedevents` (application, time to live one hour as a backstop): the events observed by the instances that re-check on events; purged when an instance changes, and again when the transaction of that change commits. Its key carries a revision kept in the same cache.
 - Cache `enrolcond_userfile/usernames` (application): the usernames of a file, by its content hash.
 - Cache `enrolcond_sqlquery/results` (application): the usernames a query returned, for the time set above.
 
@@ -116,6 +117,7 @@ Troubleshooting
 ---------------
 
 - *A condition type is missing from the editor*: it is disabled or not installed; enable it in *Manage conditions*. An installed tree that uses an uninstalled type never suspends anybody.
+- *Nobody is suspended after a course or a cohort was deleted*: this is intended. A condition whose course is missing, being deleted or being restored, or whose cohort is missing, is unknown and changes no enrolment. A restore that never finished stops counting after a day.
 - *Enrolments are not re-checked*: the instance must have a re-check mode turned on, the enrolment method must be enabled, and cron must be running.
 
 

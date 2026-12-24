@@ -121,6 +121,25 @@ docs/                upstream's documentation (en, pt_BR), export-ignored
   Reason: types of different plugins must not collide in a stored tree.
 - **`is_met()` may throw when it cannot decide**: the result is *unknown*, which blocks a new enrolment and never
   suspends anybody.
+- **A "no" about a record that is going away is unknown.** Core deletes a course's completions and enrolments, or a
+  cohort's members, before the record itself: `records_exist('course')` treats `deletioninprogress` as missing,
+  `restore_running()` doubts a "no" while core's `backup_controllers` row says a restore is running, and
+  `decide_and_write()` calls `reset_existence_cache()` before each of its two evaluations, since cron keeps the
+  request cache for many tasks. No event follows the end of a restore, so `recheck_user` queues itself again (custom
+  data `later`, a part of the task's identity) when `enforcer::has_restore_pending()`; other unknowns are not retried.
+- **A condition throws for every configuration its `validate_config()` refuses on structure** (no dates, an unknown
+  operator, an empty value, the site course), without calling it: it queries, and runs once per participant. Reason:
+  a restore stores a tree after a structure check only.
+- **A nested group without conditions is evaluated as absent** (`tree::evaluated_root()`), refused by `validate()` when
+  new and accepted when the tree is the stored one. `tree::is_empty()` is the one answer to "no conditions";
+  a negated group over nothing, the root included, is unknown and never "no conditions".
+- **Nothing may turn an unwritable tree into an empty string**: that means "no conditions" and opens the course.
+  `normalise_node()` refuses a configuration `json_encode()` cannot write, and every writer throws.
+- **The map of observed events is keyed by a revision** kept in the same cache, read before the instances are, and purged
+  again after the commit by the external observers of `db/events.php`. `any_event()` uses only its event names; who has an
+  enrolment to check is asked of the database (`has_enrolment_in_mode()`), so a stale map loses less.
+- **`enforcer::read_from_primary()` runs after the lock is granted, never before**: the mark lasts only for the replica
+  latency. A condition that reads a table names it in `get_tables()`.
 - **Only suspensions recorded in `local_enrolconditions_state` are ever reactivated.** Reason: an enrolment someone
   else suspended must stay suspended; `uetimemodified` tells the enforcer the enrolment was changed behind its back.
 - **The periodic check keeps its position** (`periodicposition`) in plugin config, never in a node-local file:

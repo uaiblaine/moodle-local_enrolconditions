@@ -55,6 +55,21 @@ final class records_exist_test extends \advanced_testcase {
         $this->assertTrue($this->exist('course', [(int) $course->id]));
     }
 
+    public function test_a_course_marked_for_deletion_does_not_exist(): void {
+        global $DB;
+        $kept = (int) $this->getDataGenerator()->create_course()->id;
+        $going = (int) $this->getDataGenerator()->create_course()->id;
+        // Control: before the mark, both exist.
+        $this->assertTrue($this->exist('course', [$kept, $going]));
+
+        \core_course\management\helper::action_course_mark_for_deletioninprogress($going);
+        base::reset_existence_cache();
+        $this->assertTrue($DB->record_exists('course', ['id' => $going]));
+        $this->assertFalse($this->exist('course', [$going]));
+        $this->assertFalse($this->exist('course', [$kept, $going]));
+        $this->assertTrue($this->exist('course', [$kept]));
+    }
+
     public function test_ids_that_are_not_positive_or_missing_do_not_exist(): void {
         $first = $this->getDataGenerator()->create_course();
         $second = $this->getDataGenerator()->create_course();

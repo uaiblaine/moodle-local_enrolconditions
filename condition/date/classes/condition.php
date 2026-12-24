@@ -55,8 +55,18 @@ class condition extends \local_enrolconditions\condition\base {
     #[\Override]
     public function is_met(int $userid, stdClass $instance, array $config): bool {
         ['from' => $from, 'to' => $to] = $this->normalise($config);
+        if ((!$from && !$to) || ($from && $to && $to <= $from)) {
+            // The two configurations validate_config() refuses, which a restored tree may carry. Unknown: without a
+            // date the period would admit everybody, and one that ends before it starts would, negated.
+            throw new \moodle_exception($from ? 'toafterfrom' : 'required', 'enrolcond_date');
+        }
         $now = $this->now ?? time();
         return (!$from || $now >= $from) && (!$to || $now < $to);
+    }
+
+    #[\Override]
+    public function get_tables(): array {
+        return [];
     }
 
     #[\Override]

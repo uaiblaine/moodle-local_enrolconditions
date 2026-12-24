@@ -25,7 +25,7 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'local_enrolconditions';
-$plugin->version = 2026120100;
+$plugin->version = 2026122400;
 $plugin->requires = 2026100500;
 $plugin->supported = [503, 503];
 $plugin->release = '1.2.0+uai.4';

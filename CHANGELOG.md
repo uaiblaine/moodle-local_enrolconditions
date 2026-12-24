@@ -4,11 +4,30 @@ All notable changes to the Enrolment conditions plugin will be documented in thi
 
 ## Unreleased
 
-### Changed
+### Security
+- An empty nested group no longer counts as met: *Any of these* with a condition and an empty group admitted everybody. A nested group without conditions is now evaluated as if it were not there, a tree made only of such groups has no conditions (unknown when one of them, or the root above them, is negated), and a save that adds one is refused. An instance that already stores one can still save its other fields.
+- The condition editor no longer replaces a saved tree it cannot read by an empty one, which the next save stored as "no conditions". It says that the conditions cannot be read and leaves them alone until *Replace the conditions* is pressed.
+- A tree with a number JSON cannot write back (`1e999`), or a configuration nested over 64 levels, is invalid, so nobody enrols; it used to be stored as "no conditions" by a restore or a privacy erasure. `tree::to_json()` throws instead of returning an empty string.
+- `enrolcond_date` without dates, or with an end that is not after the start, and `enrolcond_profile` with an unknown operator or without the value its operator needs, are unknown: a damaged or crafted backup could make them met by everybody. `enrolcond_coursecompleted` and `enrolcond_courseenrolled` are unknown for the site course.
 
+### Fixed
+- Deleting a course or a cohort no longer suspends or removes the participants of the courses that depend on it. A course marked for deletion counts as missing from the moment core marks it, and somebody found "not enrolled" or "not completed" in a course that a restore is replacing is unknown. A re-check on events that ends that way is queued again, 5 minutes later and then at growing intervals up to an hour, until the restore ends or, when it was abandoned, for a day: an instance that re-checks only on events still acts on who left. Before it suspends, removes or records a failure, the enforcer forgets what the process learnt about which records exist and evaluates the conditions twice.
+- The map of observed events can no longer be stored by one node after another node purged it: its key carries a revision, and the map is purged again once the transaction that changed an instance commits.
+- `enrolcond_sqlquery`: a long cron process no longer reuses a list beyond the time set in *Keep results for*. With 0 the query runs on every check, except that one process reuses a result for up to 5 seconds.
+- On a site with database read replicas, the enforcer and the re-checks on events read the tables they decide on from the primary database.
+
+### Changed
+- An observed event queues a re-check only when its user is enrolled in an enabled instance that re-checks on events, instead of for every user of the site.
+- `enrolcond_sqlquery`: new setting *Maximum usernames in a list* (`maxusernames`, default 500,000). **A list longer than that is now unknown**: new enrolments through it are refused and existing ones no longer re-checked until the query is narrowed or the limit raised. The settings page refuses such a query when it is saved. A raised limit counts at once, without waiting for *Keep results for*.
+- The help of *When the conditions are no longer met* says that reactivating an enrolment by hand is not an exception to the conditions.
+- Version 2026122400.
 - Release zips and GitHub downloads now carry `lang/pt_br`, with every other language in the
   repository: many sites install straight from GitHub. The package for the Moodle plugins
   directory stays English-only and is built apart.
+
+### Added
+- `\local_enrolconditions\condition\base::get_tables()`, the tables a condition reads. Conditions provided by other plugins may override it.
+- `\local_enrolconditions\local\enforcer::has_enrolment_in_mode()`, `enforcer::has_restore_pending()` and `enforcer::read_from_primary()`.
 
 ## 1.2.0+uai.4 - 2026-12-01
 

@@ -17,6 +17,8 @@
 namespace local_enrolconditions\local;
 
 use enrol_plugin;
+use local_enrolconditions\condition\base;
+use local_enrolconditions\condition\manager;
 use local_enrolconditions\enforceable;
 use local_enrolconditions\event\conditions_not_met;
 use local_enrolconditions\event\user_enrolment_reactivated;
@@ -90,6 +92,9 @@ class enforcer {
     /** @var int Seconds to wait for the lock of an enrolment another process is checking. */
     public const LOCK_TIMEOUT = 2;
 
+    /** @var string Key of the cache of observed events with the revision of the map. */
+    protected const MAP_REVISION = 'revision';
+
     /** @var string Plugin setting with the position of the periodic check: "instance id,user id". */
     public const POSITION_SETTING = 'periodicposition';
 
@@ -122,6 +127,9 @@ class enforcer {
 
     /** @var array Parsed trees by instance id: ['json' => ?string, 'tree' => ?tree], tree null when invalid. */
     protected array $trees = [];
+
+    /** @var bool Whether a running restore left an enrolment of the last check_user_in_mode() unknown. */
+    protected bool $restorepending = false;
 
     /** @var \core\lock\lock_factory|null Factory of the per-enrolment locks, once needed. */
     protected ?\core\lock\lock_factory $lockfactory = null;
@@ -366,7 +374,7 @@ class enforcer {
      *
      * Enrolment methods call it with CHECK_LOGIN from sync_user_enrolments(), passing their own name; the task
      * recheck_user calls it with CHECK_EVENTS. An enrolment whose check throws is reported and skipped, so one
-     * broken instance never blocks a login.
+     * broken instance never blocks a login. has_restore_pending() then tells whether to check the user again later.
      *
      * @param int $userid
      * @param int $mode One of the CHECK_ constants.
@@ -376,6 +384,7 @@ class enforcer {
      */
     public function check_user_in_mode(int $userid, int $mode, ?string $enrol = null, ?\progress_trace $trace = null): array {
         global $DB;
+        $this->restorepending = false;
         [$where, $params] = $this->instances_in_mode_sql($mode, $enrol);
         if (!$params) {
             return [];
@@ -388,6 +397,70 @@ class enforcer {
             $params + ['enforceuserid' => $userid]
         );
         return $this->check_rows($ues, $this->load_instances($ues), $trace);
+    }
+
+    /**
+     * Whether the last check_user_in_mode() left an enrolment unknown because of a restore that is running or about to.
+     *
+     * The login and periodic checks come back by themselves; the check of an event does not, so its task asks this.
+     *
+     * @return bool
+     */
+    public function has_restore_pending(): bool {
+        return $this->restorepending;
+    }
+
+    /**
+     * Whether a user has an enrolment in an enabled instance that uses a check mode.
+     *
+     * For an observer of every event of the site: one read by user id per enrolment method, never of the instances the
+     * user is not in. It asks the stored instances, not the cached map of events, so an instance saved a moment
+     * ago counts.
+     *
+     * @param int $userid
+     * @param int $mode One of the CHECK_ constants.
+     * @return bool
+     */
+    public function has_enrolment_in_mode(int $userid, int $mode): bool {
+        global $DB;
+        $DB->mark_tables_for_primary('user_enrolments', 'enrol');
+        foreach ($this->get_plugins() as $name => $plugin) {
+            $sql = $plugin->get_enforcement_mode_sql($mode);
+            [$where, $params] = $sql ?? ['1 = 1', []];
+            $from = "FROM {user_enrolments} ue
+                     JOIN {enrol} e ON e.id = ue.enrolid
+                    WHERE ue.userid = :enforceuserid AND e.enrol = :enforceenrol AND e.status = :enforcestatus AND ($where)";
+            $params += ['enforceuserid' => $userid, 'enforceenrol' => $name, 'enforcestatus' => ENROL_INSTANCE_ENABLED];
+            if ($sql !== null) {
+                if ($DB->record_exists_sql("SELECT ue.id $from", $params)) {
+                    return true;
+                }
+                continue;
+            }
+            foreach ($DB->get_records_sql("SELECT e.* $from", $params) as $instance) {
+                if (($plugin->get_enforcement_check_modes($instance) & $mode) === $mode) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Reads the tables a decision depends on from the primary database, on a site with read replicas.
+     *
+     * A replica may be behind: under a lock it would show what the previous holder of the lock changed as it was
+     * before, and a re-check queued by an event would not see the change that raised it. The mark lasts for the
+     * replica latency the site configures, so set it after waiting for a lock, never before. The tables an
+     * administrator's query reads are not known; its result is a cached list anyway.
+     */
+    public static function read_from_primary(): void {
+        global $DB;
+        $tables = ['enrol', 'user_enrolments', self::TABLE];
+        foreach (manager::get_enabled_types() as $type) {
+            $tables = array_merge($tables, manager::get_condition($type)?->get_tables() ?? []);
+        }
+        $DB->mark_tables_for_primary(...array_values(array_unique($tables)));
     }
 
     /**
@@ -500,14 +573,19 @@ class enforcer {
      * Events observed by the instances with CHECK_EVENTS.
      *
      * Cached in a shared application cache; purged when an instance of an enforceable method is created, updated or
-     * deleted, and when a condition type is enabled or disabled.
+     * deleted, and when a condition type is enabled or disabled. The key carries the revision a purge changes, read
+     * before the instances are: a map built from rows read before a purge is stored where nobody looks for it.
      *
      * @return array Instance ids by event class name, without the leading backslash.
      */
     public function get_event_map(): array {
         global $DB;
         $cache = \cache::make('local_enrolconditions', 'observedevents');
-        $key = 'map_' . implode('_', array_keys($this->get_plugins()));
+        $revision = $cache->get(self::MAP_REVISION);
+        if ($revision === false) {
+            $revision = self::new_map_revision();
+        }
+        $key = 'map_' . $revision . '_' . implode('_', array_keys($this->get_plugins()));
         $map = $cache->get($key);
         if ($map !== false) {
             return $map;
@@ -535,11 +613,24 @@ class enforcer {
      *
      * Call it after anything that changes which events the instances observe: an instance of an enforceable method
      * created, updated or deleted, or a condition type enabled or disabled (the enable switch of the enrolcond
-     * subplugins calls it).
+     * subplugins calls it). Inside a transaction the other nodes still read the rows from before it, so the observers
+     * purge again after the commit ({@see \local_enrolconditions\observer::enrol_instance_committed()}).
      */
     public static function purge_event_map(): void {
         \cache::make('local_enrolconditions', 'observedevents')->purge();
+        self::new_map_revision();
         observer::reset_caches();
+    }
+
+    /**
+     * Stores a new revision of the map of observed events.
+     *
+     * @return string
+     */
+    private static function new_map_revision(): string {
+        $revision = random_string(15);
+        \cache::make('local_enrolconditions', 'observedevents')->set(self::MAP_REVISION, $revision);
+        return $revision;
     }
 
     /**
@@ -669,8 +760,11 @@ class enforcer {
             if (!$instance) {
                 continue;
             }
+            base::take_restore_found();
             try {
                 $outcome = $this->check_loaded($instance, $ue, $opens[(int) $ue->id] ?? []);
+                $this->restorepending = (base::take_restore_found() && $outcome === self::OUTCOME_UNKNOWN)
+                    || $this->restorepending;
             } catch (\Throwable $e) {
                 if ($DB->is_transaction_started()) {
                     throw $e;
@@ -724,6 +818,10 @@ class enforcer {
      * The instance passed is only a hint as well: the periodic check loads every instance once for a whole run, and a
      * teacher may relax the tree, change the action or disable the instance meanwhile. Its row is read again here.
      *
+     * "Not met" is decided twice, each time without what earlier checks of this process learnt about the records the
+     * conditions name. Core deletes a cohort's members, or a course's enrolments, before the record itself, so the
+     * first evaluation may find the record and no longer the membership; the second then finds the record gone.
+     *
      * @param enforceable $plugin Enrolment method (an enrol_plugin).
      * @param stdClass $instance
      * @param int $ueid
@@ -737,6 +835,8 @@ class enforcer {
             return self::OUTCOME_SKIPPED;
         }
         try {
+            self::read_from_primary();
+            base::reset_existence_cache();
             $instance = $this->reload_instance($instance);
             if ($instance === null) {
                 return self::OUTCOME_NOTHING;
@@ -757,8 +857,9 @@ class enforcer {
             }
 
             $reason = '';
-            if ($plan->do === self::DO_SUSPEND || $plan->do === self::DO_RECORD) {
-                // The explanation is built only now, when a new action is about to be recorded.
+            if (in_array($plan->do, [self::DO_SUSPEND, self::DO_RECORD, self::DO_REMOVE], true)) {
+                // The second evaluation; the explanation it builds is recorded with a suspension or a failure.
+                base::reset_existence_cache();
                 $result = $this->get_tree($plugin, $instance)->evaluate((int) $ue->userid, $instance);
                 if (!$result->is_not_met()) {
                     return $result->is_unknown() ? self::OUTCOME_UNKNOWN : self::OUTCOME_NOTHING;

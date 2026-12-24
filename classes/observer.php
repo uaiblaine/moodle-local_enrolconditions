@@ -49,8 +49,9 @@ class observer {
      * Queues a re-check of the user of an event observed by the conditions of an instance in the events mode.
      *
      * Observes every event of the site, inside the caller's request and transaction, so it does the least possible:
-     * an event nobody observes costs a lookup in a per-process map, and an observed one queues one adhoc task per
-     * user (identical pending requests collapse into one). Nothing is evaluated or written here. Events raised while
+     * an event nobody observes costs a lookup in a per-process map, an observed one costs one read of the user's
+     * enrolments, and only a user enrolled in an instance that re-checks on events gets an adhoc task (identical
+     * pending requests collapse into one). Nothing is evaluated or written here. Events raised while
      * a recheck_user task works (the enforcer's own changes among them) queue the next task one level deeper, up to
      * recheck_user::MAX_DEPTH, which bounds instances that keep changing each other.
      *
@@ -70,6 +71,9 @@ class observer {
             }
             $userid = (int) ($event->relateduserid ?: $event->userid);
             if ($userid <= 0 || isguestuser($userid)) {
+                return;
+            }
+            if (!(new enforcer())->has_enrolment_in_mode($userid, enforceable::CHECK_EVENTS)) {
                 return;
             }
             if (!recheck_user::queue($userid, self::$depth === null ? 0 : self::$depth + 1)) {
@@ -135,6 +139,19 @@ class observer {
         if (self::is_enforceable((string) ($event->other['enrol'] ?? ''))) {
             enforcer::purge_event_map();
         }
+    }
+
+    /**
+     * An enrolment instance was created, updated or deleted, and the change is committed.
+     *
+     * Core delivers the event to this observer (not internal) only outside a transaction. While the change was made
+     * inside one, another node could read the old rows after the purge of enrol_instance_changed() and cache the old
+     * map under the new revision; this purge retires it.
+     *
+     * @param \core\event\base $event enrol_instance_created, enrol_instance_updated or enrol_instance_deleted.
+     */
+    public static function enrol_instance_committed(\core\event\base $event): void {
+        self::enrol_instance_changed($event);
     }
 
     /**

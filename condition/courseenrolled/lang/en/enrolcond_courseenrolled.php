@@ -44,6 +44,7 @@ $string['courseids_help'] = 'The courses in which the user must be enrolled to m
 **Example**: "Algebra I" and "Geometry I", with "Required enrolments" set to "All of the courses", for a revision workshop open to those taking both.
 
 When "Check the conditions" includes "When something the conditions depend on changes", an enrolment created, changed or removed in those courses re-checks the user\'s enrolments shortly after.';
+$string['courserestoring'] = 'A course of this condition is being restored; the condition is unknown until the restore ends.';
 $string['descall'] = 'You are enrolled in all of these courses: {$a}';
 $string['descany'] = 'You are enrolled in at least one of these courses: {$a}';
 $string['descmissing'] = 'course that no longer exists (id {$a})';

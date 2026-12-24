@@ -45,6 +45,14 @@ if ($ADMIN->fulltree) {
         get_string('cachettl_desc', 'enrolcond_sqlquery'),
         5 * MINSECS
     ));
+    // Before the queries: a limit raised in the same save is stored when they are checked against it.
+    $settings->add(new admin_setting_configtext(
+        'enrolcond_sqlquery/maxusernames',
+        get_string('maxusernames', 'enrolcond_sqlquery'),
+        get_string('maxusernames_desc', 'enrolcond_sqlquery'),
+        queries::DEFAULT_MAX_USERNAMES,
+        '/^[1-9][0-9]{0,8}$/'
+    ));
     for ($i = 1; $i <= queries::get_slots(); $i++) {
         $settings->add(new admin_setting_heading(
             'enrolcond_sqlquery/query' . $i,

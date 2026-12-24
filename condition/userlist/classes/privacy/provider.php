@@ -247,16 +247,47 @@ class provider implements
                 })->to_json();
             } else {
                 // Not a valid tree, and kept as it is but for the names: the writer does not validate.
-                $json = json_encode(
-                    self::walk_lists($found['data'], $keep),
-                    JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION
-                );
+                $json = self::encode_invalid(self::walk_lists($found['data'], $keep));
             }
             // A method that cannot store a tree keeps its list (see the class comment).
             if ($changed && $found['plugin'] instanceof tree_writer) {
                 $found['plugin']->set_enforcement_tree($found['instance'], (string) $json);
             }
         }
+    }
+
+    /**
+     * JSON of a decoded value that is not a valid tree, still not valid after it.
+     *
+     * JSON holds numbers beyond the range of a float (1e999 is read as infinity), one of the reasons a value is not a
+     * valid tree, and json_encode() refuses them: writing its false would store "no conditions", and any other
+     * number could make the tree valid. They are written back as numbers beyond the range.
+     *
+     * @param mixed $data Decoded JSON (objects as stdClass).
+     * @return string
+     * @throws \JsonException When the value cannot be written: nothing is stored then.
+     */
+    protected static function encode_invalid(mixed $data): string {
+        $mark = 'infinity' . random_string(20);
+        $replace = function (mixed $value) use (&$replace, $mark): mixed {
+            if (is_float($value) && is_infinite($value)) {
+                return ($value < 0 ? '-' : '') . $mark;
+            }
+            if (is_array($value)) {
+                return array_map($replace, $value);
+            }
+            if ($value instanceof \stdClass) {
+                foreach (get_object_vars($value) as $key => $item) {
+                    $value->{$key} = $replace($item);
+                }
+            }
+            return $value;
+        };
+        $json = json_encode(
+            $replace($data),
+            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR
+        );
+        return str_replace(['"-' . $mark . '"', '"' . $mark . '"'], ['-1e999', '1e999'], $json);
     }
 
     #[\Override]

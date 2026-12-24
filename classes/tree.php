@@ -27,7 +27,9 @@ use stdClass;
  * - Group: {"op": "and"|"or", "negate": bool, "children": [node, ...]}
  * - Condition: {"type": "<condition type>", "negate": bool, "config": {...}}
  *
- * An empty root group (or no tree at all) has no conditions and is always met.
+ * An empty root group (or no tree at all) has no conditions and is always met. A nested group without conditions
+ * is evaluated as if it were not there, negated or not: "any of [a cohort, an empty group]" asks for the cohort.
+ * validate() refuses a new one; a stored one keeps working that way.
  *
  * The evaluation uses three values: true, false and null (unknown). A condition whose type is no
  * longer installed or is disabled is unknown, and so is one whose check throws. AND is false if any
@@ -52,8 +54,14 @@ class tree {
     /** @var int Maximum number of nodes (groups and conditions) in a tree. */
     public const MAX_NODES = 100;
 
+    /** @var int Levels of arrays inside a configuration, far above what any condition stores and below json_encode()'s own. */
+    public const MAX_CONFIG_DEPTH = 64;
+
     /** @var int Flags of json_encode(): no characters that HTML or PARAM_NOTAGS would touch. */
     public const JSON_FLAGS = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE;
+
+    /** @var array|null Root group without the groups that hold no condition ({@see evaluated_root()}); null until needed. */
+    private ?array $evaluatedroot = null;
 
     /**
      * Constructor.
@@ -116,13 +124,17 @@ class tree {
     /**
      * JSON to store; null when the tree has no conditions.
      *
+     * A tree json_encode() cannot write throws: null and an empty string both mean "no conditions", which opens
+     * the course to everybody. {@see normalise_node()} refuses such a configuration before.
+     *
      * @return string|null
+     * @throws \JsonException
      */
     public function to_json(): ?string {
         if ($this->is_empty()) {
             return null;
         }
-        return json_encode($this->root, self::JSON_FLAGS);
+        return json_encode($this->root, self::JSON_FLAGS | JSON_THROW_ON_ERROR);
     }
 
     /**
@@ -135,12 +147,63 @@ class tree {
     }
 
     /**
-     * Whether the tree has no conditions.
+     * Whether the tree has no conditions, so that everybody meets it.
+     *
+     * Groups without conditions do not count. A tree made only of them is empty too, unless one is negated, the root
+     * included: "must not [nothing]" asks for something nobody can read, so that tree is not empty and evaluates to
+     * unknown. A root with nothing in it at all is always empty.
      *
      * @return bool
      */
     public function is_empty(): bool {
-        return empty($this->root['children']);
+        if (!$this->root['children']) {
+            return true;
+        }
+        return !$this->evaluated_root()['children'] && !$this->root['negate'] && !self::has_negated_group($this->root);
+    }
+
+    /**
+     * Root group as it is evaluated, without the nested groups that hold no condition at any depth.
+     *
+     * @return array
+     */
+    private function evaluated_root(): array {
+        return $this->evaluatedroot ??= self::without_empty_groups($this->root);
+    }
+
+    /**
+     * Copy of a group without the nested groups that hold no condition at any depth.
+     *
+     * @param array $group
+     * @return array
+     */
+    private static function without_empty_groups(array $group): array {
+        $children = [];
+        foreach ($group['children'] as $child) {
+            if (!isset($child['type'])) {
+                $child = self::without_empty_groups($child);
+                if (!$child['children']) {
+                    continue;
+                }
+            }
+            $children[] = $child;
+        }
+        return ['children' => $children] + $group;
+    }
+
+    /**
+     * Whether a group holds a negated group, at any depth; its own negation does not count.
+     *
+     * @param array $group
+     * @return bool
+     */
+    private static function has_negated_group(array $group): bool {
+        foreach ($group['children'] as $child) {
+            if (!isset($child['type']) && ($child['negate'] || self::has_negated_group($child))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -191,6 +254,9 @@ class tree {
      * again, so a teacher can edit a tree in which somebody else wrote a condition the teacher could not have
      * written, and learns precisely when a record it names is gone.
      *
+     * A nested group without conditions is refused, except in a tree equal to $previous: one stored before this rule
+     * is ignored by the evaluation and does not block a change to the other fields of its instance.
+     *
      * @param string[] $allowedtypes Types accepted even when not enabled.
      * @param \context|null $context Course context of the enrolment instance; null skips the access check.
      * @param tree|null $previous Tree stored before this one; null when there is none.
@@ -199,6 +265,10 @@ class tree {
     public function validate(array $allowedtypes = [], ?\context $context = null, ?tree $previous = null): array {
         $errors = [];
         $stored = $previous ? editor_access::get_node_keys($previous->to_array()) : [];
+        $emptygroup = false;
+        self::walk($this->root, function (array $node, string $path) use (&$emptygroup): void {
+            $emptygroup = $emptygroup || ($path !== '' && !isset($node['type']) && !$node['children']);
+        });
         self::walk($this->root, function (array $node) use (&$errors, $allowedtypes, $context, $stored): void {
             if (!isset($node['type'])) {
                 return;
@@ -222,6 +292,9 @@ class tree {
                 );
             }
         });
+        if ($emptygroup && $previous?->to_array() != $this->root) {
+            $errors[] = get_string('treeemptygroup', 'local_enrolconditions');
+        }
         return $errors;
     }
 
@@ -238,12 +311,17 @@ class tree {
      * @return tree_result
      */
     public function evaluate(int $userid, stdClass $instance, bool $explain = true): tree_result {
+        $root = $this->evaluated_root();
+        if (!$root['children'] && !$this->is_empty()) {
+            $unknown = ['message' => get_string('failureunknown', 'local_enrolconditions'), 'children' => []];
+            return new tree_result(null, $explain ? [$unknown] : []);
+        }
         $enabled = array_fill_keys(manager::get_enabled_types(), true);
         if (!$explain) {
-            return new tree_result($this->value_of_node($this->root, $userid, $instance, $enabled), []);
+            return new tree_result($this->value_of_node($root, $userid, $instance, $enabled), []);
         }
         $failures = [];
-        $met = $this->evaluate_node($this->root, $userid, $instance, $failures, $enabled);
+        $met = $this->evaluate_node($root, $userid, $instance, $failures, $enabled);
         return new tree_result($met, $failures);
     }
 
@@ -437,6 +515,7 @@ class tree {
             if (
                 !is_string($type) || !preg_match('/^[a-z][a-z0-9_]*$/', $type) || !is_array($config)
                     || array_diff(array_keys($node), ['type', 'negate', 'config'])
+                    || !self::is_storable($config)
             ) {
                 $errors[] = get_string('treebadnode', 'local_enrolconditions', $where);
                 return null;
@@ -465,6 +544,19 @@ class tree {
             }
         }
         return ['op' => $op, 'negate' => $negate, 'children' => $normalised];
+    }
+
+    /**
+     * Whether json_encode() can write a configuration, so that a tree that was read can always be stored again.
+     *
+     * JSON holds numbers PHP cannot write back (1e999 is read as infinity). The tree that carries one is invalid,
+     * which refuses every enrolment, instead of being stored later as "no conditions".
+     *
+     * @param array $config
+     * @return bool
+     */
+    private static function is_storable(array $config): bool {
+        return json_encode($config, self::JSON_FLAGS, self::MAX_CONFIG_DEPTH) !== false;
     }
 
     /**

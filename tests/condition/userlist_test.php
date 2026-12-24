@@ -302,6 +302,24 @@ final class userlist_test extends \core_privacy\tests\provider_testcase {
         );
     }
 
+    public function test_privacy_erases_a_name_from_a_tree_with_a_number_json_cannot_write(): void {
+        $this->resetAfterTest();
+        manager::register_enforceable_for_testing('manual', new \local_enrolconditions_fake_tree_writer());
+        $ana = $this->getDataGenerator()->create_user(['username' => 'ana']);
+        $stored = '{"op":"and","children":[{"type":"userlist","config":{"usernames":["ana","bia"]}},'
+            . '{"type":"date","config":{"from":1e999,"to":[-1e999,1.5]}}]}';
+        $course = $this->course_with_text($stored);
+        $context = \context_course::instance($course->id);
+        $this->assertEquals([$context->id], provider::get_contexts_for_userid((int) $ana->id)->get_contextids());
+
+        provider::delete_data_for_user(new approved_contextlist($ana, 'enrolcond_userlist', [$context->id]));
+
+        // The name is gone, and the value is still one nobody can enrol with: not empty, and not a valid tree.
+        $this->assertSame(str_replace('"ana",', '', $stored), $this->stored_text($course));
+        $this->expectException(\local_enrolconditions\invalid_tree_exception::class);
+        \local_enrolconditions\tree::from_json($this->stored_text($course));
+    }
+
     public function test_privacy_leaves_the_names_of_other_conditions_in_a_tree_that_does_not_validate(): void {
         $this->resetAfterTest();
         manager::register_enforceable_for_testing('manual', new \local_enrolconditions_fake_tree_writer());

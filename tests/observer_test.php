@@ -16,15 +16,19 @@
 
 namespace local_enrolconditions;
 
+use local_enrolconditions\condition\base;
 use local_enrolconditions\condition\manager;
 use local_enrolconditions\local\enforcer;
 use local_enrolconditions\task\recheck_user;
 
 defined('MOODLE_INTERNAL') || die();
 
+global $CFG;
+require_once($CFG->dirroot . '/backup/util/includes/restore_includes.php');
 require_once(__DIR__ . '/fixtures/fake_condition.php');
 require_once(__DIR__ . '/fixtures/fake_enforceable.php');
 require_once(__DIR__ . '/fixtures/active_enrolment_condition.php');
+require_once(__DIR__ . '/fixtures/recording_database.php');
 
 /**
  * Tests of the observers: re-checks queued on events, the depth limit and the clean-up observers.
@@ -130,6 +134,66 @@ final class observer_test extends \advanced_testcase {
         $this->expectOutputRegex('/suspended/');
         $this->runAdhocTasks(recheck_user::class);
         $this->assertSame(ENROL_USER_SUSPENDED, $this->ue_status($instance));
+    }
+
+    public function test_an_event_of_a_user_no_events_instance_has_queues_nothing(): void {
+        global $DB;
+        $tree = ['op' => 'and', 'children' => [['type' => 'fake', 'config' => ['userids' => [-1]]]]];
+        $instance = $this->create_instance($tree, enforceable::CHECK_EVENTS);
+        $elsewhere = $this->create_instance($tree, enforceable::CHECK_LOGIN);
+        $stranger = $this->getDataGenerator()->create_user();
+        $other = $this->getDataGenerator()->create_user();
+        $this->plugin->enrol_user($elsewhere, $other->id);
+
+        // Observed, but nothing to check: not enrolled anywhere, or only where events are not a check mode.
+        \core\event\user_updated::create_from_userid($stranger->id)->trigger();
+        \core\event\user_updated::create_from_userid($other->id)->trigger();
+        $this->assertSame([], $this->queued());
+        // Nor in an instance that is disabled.
+        $DB->set_field('enrol', 'status', ENROL_INSTANCE_DISABLED, ['id' => $instance->id]);
+        \core\event\user_updated::create_from_userid($this->user->id)->trigger();
+        $this->assertSame([], $this->queued());
+
+        // Controls: the same event of a user enrolled in the instance, suspended or not.
+        $DB->set_field('enrol', 'status', ENROL_INSTANCE_ENABLED, ['id' => $instance->id]);
+        $DB->set_field('user_enrolments', 'status', ENROL_USER_SUSPENDED, ['enrolid' => $instance->id]);
+        \core\event\user_updated::create_from_userid($this->user->id)->trigger();
+        $this->assertSame([(int) $this->user->id], array_map(fn($task) => (int) $task->userid, $this->queued()));
+    }
+
+    public function test_a_queued_check_reads_the_primary_database(): void {
+        $this->create_instance(
+            ['op' => 'and', 'children' => [['type' => 'fake', 'config' => ['userids' => [(int) $this->user->id]]]]],
+            enforceable::CHECK_EVENTS
+        );
+        $task = new recheck_user();
+        $task->set_custom_data(['userid' => (int) $this->user->id, 'depth' => 0, 'slot' => 0]);
+        $log = recording_database::record(fn() => $task->execute());
+        $marks = array_keys(array_filter($log, fn(string $call): bool => str_starts_with($call, 'mark enrol,user_enrolments,')));
+        $reads = array_keys(array_filter($log, fn(string $call): bool => $call === 'get_records_sql'));
+        // Control: the enrolments were read.
+        $this->assertNotEmpty($reads);
+        $this->assertNotEmpty($marks);
+        $this->assertLessThan($reads[0], $marks[0]);
+    }
+
+    public function test_an_instance_saved_in_a_transaction_is_observed_after_the_commit(): void {
+        global $DB;
+        $this->preventResetByRollback();
+        $cache = \cache::make('local_enrolconditions', 'observedevents');
+        $tree = ['op' => 'and', 'children' => [['type' => 'fake', 'config' => ['userids' => [-1]]]]];
+        $stale = function () use ($cache): void {
+            // Another node, which cannot see the open transaction, stores the map of the instances it reads.
+            $cache->set('map_' . $cache->get('revision') . '_manual', []);
+        };
+
+        $transaction = $DB->start_delegated_transaction();
+        $instance = $this->create_instance($tree, enforceable::CHECK_EVENTS);
+        $stale();
+        $this->assertSame([], (new enforcer())->get_event_map());
+        $transaction->allow_commit();
+
+        $this->assertSame(['core\event\user_updated' => [(int) $instance->id]], (new enforcer())->get_event_map());
     }
 
     public function test_instances_that_change_each_other_stop_at_the_depth_limit(): void {
@@ -303,6 +367,166 @@ final class observer_test extends \advanced_testcase {
         $this->assertFalse(recheck_user::queue((int) $this->user->id, recheck_user::MAX_DEPTH + 1));
         $this->assertCount(2, $this->queued());
         $this->assertCount(1, $this->pending());
+    }
+
+    /**
+     * An instance that requires an enrolment in another course and re-checks on events only, and the user in both.
+     *
+     * @return array [instance, course required, its manual instance, manual plugin]
+     */
+    protected function create_dependent(): array {
+        global $DB;
+        $required = $this->getDataGenerator()->create_course();
+        $manual = $DB->get_record('enrol', ['courseid' => $required->id, 'enrol' => 'manual'], '*', MUST_EXIST);
+        $plugin = enrol_get_plugin('manual');
+        $plugin->enrol_user($manual, $this->user->id);
+        $instance = $this->create_instance(
+            ['op' => 'and', 'children' => [['type' => 'courseenrolled', 'config' => [
+                'courseids' => [(int) $required->id], 'mode' => 'any', 'active' => 1,
+            ]]]],
+            enforceable::CHECK_EVENTS
+        );
+        $DB->delete_records('task_adhoc');
+        base::reset_existence_cache();
+        return [$instance, $required, $manual, $plugin];
+    }
+
+    /**
+     * Core's row of a restore into a course.
+     *
+     * @param \stdClass $course
+     * @param int $status One of the backup::STATUS_ constants.
+     * @return int
+     */
+    protected function insert_restore(\stdClass $course, int $status): int {
+        global $DB;
+        return (int) $DB->insert_record('backup_controllers', (object) [
+            'backupid' => random_string(32), 'operation' => \backup::OPERATION_RESTORE, 'type' => \backup::TYPE_1COURSE,
+            'itemid' => $course->id, 'format' => \backup::FORMAT_MOODLE, 'interactive' => 0, 'purpose' => 10, 'userid' => 2,
+            'status' => $status, 'execution' => 1, 'executiontime' => 0, 'checksum' => '',
+            'timecreated' => time(), 'timemodified' => time(), 'progress' => 0, 'controller' => '',
+        ]);
+    }
+
+    /**
+     * Re-check tasks queued because a restore left an answer unknown.
+     *
+     * @return \stdClass[] Their custom data.
+     */
+    protected function waiting(): array {
+        return array_values(array_filter($this->queued(), fn(\stdClass $data): bool => isset($data->later)));
+    }
+
+    /**
+     * Statuses of a restore that runs, or that was left at its warnings page.
+     *
+     * @return array
+     */
+    public static function unfinished_restores(): array {
+        return [
+            'left at the warnings' => [\backup::STATUS_NEED_PRECHECK],
+            'about to run' => [\backup::STATUS_AWAITING],
+            'running' => [\backup::STATUS_EXECUTING],
+        ];
+    }
+
+    /**
+     * An unenrolment processed while a restore makes its answer unknown is checked again until there is an answer.
+     *
+     * @param int $status
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('unfinished_restores')]
+    public function test_a_check_a_restore_left_unknown_is_queued_again(int $status): void {
+        global $DB;
+        [$instance, $required, $manual, $plugin] = $this->create_dependent();
+        $restore = $this->insert_restore($required, $status);
+        $plugin->unenrol_user($manual, $this->user->id);
+        $this->assertEquals([(object) ['userid' => (int) $this->user->id, 'depth' => 0, 'slot' => 0]], $this->queued());
+        $this->expectOutputRegex('/suspended/');
+
+        // Every run waits longer than the one before, up to a limit.
+        foreach ([300, 600, 1200, 2400, 3600] as $wait) {
+            $before = time();
+            $this->runAdhocTasks(recheck_user::class);
+            $this->assertDebuggingCalled();
+            $this->assertSame(ENROL_USER_ACTIVE, $this->ue_status($instance));
+            $task = $DB->get_record('task_adhoc', ['classname' => '\\' . recheck_user::class], '*', MUST_EXIST);
+            $data = json_decode($task->customdata);
+            $this->assertSame([(int) $this->user->id, 0, $wait], [(int) $data->userid, (int) $data->depth, $data->later]);
+            $this->assertGreaterThanOrEqual($before + $wait, (int) $task->nextruntime);
+            $this->assertLessThanOrEqual(time() + $wait, (int) $task->nextruntime);
+        }
+
+        // The restore ends without bringing the user back: the waiting check acts, and nothing is left to do.
+        $DB->set_field('backup_controllers', 'status', \backup::STATUS_FINISHED_OK, ['id' => $restore]);
+        $this->runAdhocTasks(recheck_user::class);
+        $this->assertSame(ENROL_USER_SUSPENDED, $this->ue_status($instance));
+        $this->assertSame([], $this->waiting());
+    }
+
+    public function test_a_check_waiting_for_a_restore_absorbs_no_event_and_no_running_check(): void {
+        global $DB;
+        [, $required, $manual, $plugin] = $this->create_dependent();
+        $this->insert_restore($required, \backup::STATUS_EXECUTING);
+        $plugin->unenrol_user($manual, $this->user->id);
+        $this->expectOutputRegex('/unknown/');
+        $this->runAdhocTasks(recheck_user::class);
+        $this->assertDebuggingCalled();
+        $this->assertCount(1, $this->pending());
+
+        // An event now is checked at once, not when the waiting check comes.
+        $plugin->enrol_user($manual, $this->user->id);
+        $plugin->unenrol_user($manual, $this->user->id);
+        $soon = $DB->get_fieldset_select('task_adhoc', 'customdata', 'nextruntime <= ?', [time()]);
+        $this->assertCount(1, $soon);
+        $this->assertObjectNotHasProperty('later', json_decode($soon[0]));
+
+        // At the longest wait the next check would be identical to the running one: it takes another slot.
+        $DB->delete_records('task_adhoc');
+        $this->assertTrue(recheck_user::queue((int) $this->user->id, 0, recheck_user::MAX_WAIT));
+        $DB->set_field('task_adhoc', 'timestarted', time());
+        $task = \core\task\manager::adhoc_task_from_record($DB->get_record('task_adhoc', [], '*', MUST_EXIST));
+        $task->execute();
+        $this->assertDebuggingCalled();
+        $pending = $this->pending();
+        $this->assertCount(1, $pending);
+        $this->assertSame([1, recheck_user::MAX_WAIT], [(int) $pending[0]->slot, $pending[0]->later]);
+    }
+
+    public function test_an_unknown_that_no_restore_explains_is_not_queued_again(): void {
+        global $DB;
+        // Controls of the tests around: a decided check, beside a restore of another course.
+        [$instance, , $manual, $plugin] = $this->create_dependent();
+        $this->insert_restore($this->getDataGenerator()->create_course(), \backup::STATUS_EXECUTING);
+        $plugin->unenrol_user($manual, $this->user->id);
+        $this->expectOutputRegex('/suspended/');
+        $this->runAdhocTasks(recheck_user::class);
+        $this->assertSame(ENROL_USER_SUSPENDED, $this->ue_status($instance));
+        $this->assertSame([], $this->waiting());
+
+        // Decided by another condition, although the restore leaves one of them unknown.
+        [$instance, $required, $manual, $plugin] = $this->create_dependent();
+        $DB->set_field('enrol', 'customtext1', json_encode(['op' => 'and', 'children' => [
+            ['type' => 'courseenrolled', 'config' => ['courseids' => [(int) $required->id]]],
+            ['type' => 'fake', 'config' => ['userids' => [-1]]],
+        ]]), ['id' => $instance->id]);
+        $this->insert_restore($required, \backup::STATUS_EXECUTING);
+        $plugin->unenrol_user($manual, $this->user->id);
+        $this->runAdhocTasks(recheck_user::class);
+        $this->assertDebuggingCalledCount(3);
+        $this->assertSame(ENROL_USER_SUSPENDED, $this->ue_status($instance));
+        $this->assertSame([], $this->waiting());
+
+        // Unknown for a reason that time does not cure: the course is gone.
+        [$instance, $required, $manual, $plugin] = $this->create_dependent();
+        $this->insert_restore($required, \backup::STATUS_EXECUTING);
+        $plugin->unenrol_user($manual, $this->user->id);
+        $DB->set_field('course', 'deletioninprogress', 1, ['id' => $required->id]);
+        $this->runAdhocTasks(recheck_user::class);
+        // One of this course, one of the enrolment before, still decided beside a restore.
+        $this->assertDebuggingCalledCount(2);
+        $this->assertSame(ENROL_USER_ACTIVE, $this->ue_status($instance));
+        $this->assertSame([], $this->waiting());
     }
 
     public function test_events_during_an_upgrade_queue_nothing(): void {

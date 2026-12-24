@@ -26,12 +26,18 @@ use local_enrolconditions\observer;
  * Queued by observer::any_event() when an event observed by the conditions happens, so the request that raised
  * the event evaluates and writes nothing. Identical pending requests (same user, same depth) collapse into one.
  * Events raised while the task works queue the next task one level deeper; beyond MAX_DEPTH nothing more is
- * queued, which bounds instances whose conditions keep changing each other. Custom data: userid, depth, slot.
+ * queued, which bounds instances whose conditions keep changing each other. Custom data: userid, depth, slot and, for
+ * a check that waits, later.
  *
  * The slot keeps an event from being lost while the user's task runs: core's duplicate check matches a task of the
  * same identity that is already running, so an event that arrives after the task read the enrolments would queue
  * nothing. queue() takes the first slot whose task is not running, so a pending task still absorbs every new event
  * and a running one never does.
+ *
+ * An answer that a running restore leaves unknown would be the last one, since no event follows the end of a restore:
+ * the task queues the same check again, to run later. Each wait is twice the one before, from MIN_WAIT up to MAX_WAIT,
+ * so a restore that was abandoned costs little, and base::restore_running() stops counting it after a day. The wait is
+ * part of the identity of the task: a check that waits never absorbs a new event, which is checked at once.
  *
  * @package    local_enrolconditions
  * @copyright  2026 Anderson Blaine
@@ -44,6 +50,12 @@ class recheck_user extends \core\task\adhoc_task {
     /** @var int Tasks of one user and depth that may exist at once, running or pending, one per slot. */
     public const SLOTS = 3;
 
+    /** @var int Seconds the first check after an answer that a restore left unknown waits. */
+    public const MIN_WAIT = 5 * MINSECS;
+
+    /** @var int Most seconds such a check waits. */
+    public const MAX_WAIT = HOURSECS;
+
     /**
      * Queues a re-check of a user, unless an identical one is pending.
      *
@@ -52,16 +64,22 @@ class recheck_user extends \core\task\adhoc_task {
      *
      * @param int $userid
      * @param int $depth 0 for an event outside a re-check; the running task's depth plus one inside one.
+     * @param int $later Seconds to wait before it runs; 0 as soon as possible.
      * @return bool False when the depth is beyond MAX_DEPTH and nothing was queued.
      */
-    public static function queue(int $userid, int $depth): bool {
+    public static function queue(int $userid, int $depth, int $later = 0): bool {
         if ($depth > self::MAX_DEPTH) {
             return false;
         }
         for ($slot = 0; $slot < self::SLOTS; $slot++) {
             $task = new self();
             $task->set_component('local_enrolconditions');
-            $task->set_custom_data(['userid' => $userid, 'depth' => max(0, $depth), 'slot' => $slot]);
+            $data = ['userid' => $userid, 'depth' => max(0, $depth), 'slot' => $slot];
+            if ($later > 0) {
+                $data['later'] = $later;
+                $task->set_next_run_time(time() + $later);
+            }
+            $task->set_custom_data($data);
             if (!self::is_running($task)) {
                 break;
             }
@@ -106,10 +124,18 @@ class recheck_user extends \core\task\adhoc_task {
         if (!$enforcer->get_plugins()) {
             return;
         }
+        // The task may run before the change that raised the event reaches a read replica.
+        enforcer::read_from_primary();
         $trace = new \text_progress_trace();
         $limitreached = observer::during_recheck($depth, function () use ($enforcer, $userid, $trace): void {
             $enforcer->check_user_in_mode($userid, enforceable::CHECK_EVENTS, null, $trace);
         });
+        if ($enforcer->has_restore_pending()) {
+            $waited = max(0, (int) ($data->later ?? 0));
+            $later = min(self::MAX_WAIT, max(self::MIN_WAIT, 2 * $waited));
+            self::queue($userid, $depth, $later);
+            mtrace("A restore is running in a course the conditions of user {$userid} name: checked again in {$later} seconds.");
+        }
         if ($limitreached) {
             mtrace("Re-check depth limit (" . self::MAX_DEPTH . ") reached for user {$userid}: the changes made now "
                 . 'are not re-checked on events; the login and periodic checks still see them.');

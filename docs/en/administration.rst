@@ -23,7 +23,10 @@ Number of lists
    How many lists can be defined (default 3, at most 20).
 
 Keep results for
-   How long the usernames returned by a query are reused before it runs again (default 5 minutes; 0 runs it on every check).
+   How long the usernames returned by a query are reused before it runs again (default 5 minutes; 0 runs it on every check, except that a scheduled re-check reuses a result for up to 5 seconds).
+
+Maximum usernames in a list
+   The longest list a query may return (default 500,000). A longer one is not read, its condition is unknown, and the query is refused when the settings are saved.
 
 Name and Query
    For each list. The name is shown to teachers and to users who do not meet the condition; an empty name disables the list. The query is a single ``SELECT`` (or ``WITH ... SELECT``) that returns a column named ``username``. Use ``{table}`` for table names; ``:courseid`` is the course of the enrolment method.
@@ -63,6 +66,6 @@ Scheduled tasks
 
 *Delete the condition records of enrolments that no longer exist* runs daily and removes the records of enrolments deleted without an event (for example, when an enrolment method is uninstalled).
 
-The re-checks on events run in the background: an event observed by the conditions queues an ad hoc task *Re-check the enrolments of a user after a change the conditions depend on*, which cron runs shortly after. Changes made by these tasks can queue further ones, at most five levels deep, so instances whose conditions depend on each other cannot keep changing each other.
+The re-checks on events run in the background: an event observed by the conditions queues an ad hoc task *Re-check the enrolments of a user after a change the conditions depend on*, which cron runs shortly after. Changes made by these tasks can queue further ones, at most five levels deep, so instances whose conditions depend on each other cannot keep changing each other. When a restore is running in a course a condition names, the task checks the user again later, until the restore ends.
 
 *Delete files of usernames no longer used by any condition* (``enrolcond_userfile``) runs daily and deletes, after one day, the files that no condition uses any more.

@@ -42,6 +42,11 @@ class condition extends \local_enrolconditions\condition\base {
         return cohort_is_member($cohortid, $userid);
     }
 
+    #[\Override]
+    public function get_tables(): array {
+        return ['cohort', 'cohort_members'];
+    }
+
     /**
      * Name of a cohort, for display.
      *

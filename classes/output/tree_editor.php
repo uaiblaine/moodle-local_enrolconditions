@@ -49,6 +49,7 @@ class tree_editor implements renderable, templatable {
      *     shown only when the current user may reference it.
      * @param string $enrol Enrolment method of the form, sent to the condition dialog; '' when unknown.
      * @param int $instanceid Enrolment instance being edited, sent to the condition dialog; 0 for a new one.
+     * @param bool $invalid Whether the value of the field cannot be read as a tree: shown as an error, and kept.
      */
     public function __construct(
         /** @var tree Tree being edited. */
@@ -62,6 +63,8 @@ class tree_editor implements renderable, templatable {
         protected string $enrol = '',
         /** @var int Enrolment instance being edited. */
         protected int $instanceid = 0,
+        /** @var bool Whether the value of the field is not a tree this editor can show. */
+        protected bool $invalid = false,
     ) {
         $this->uniqid = 'local_enrolconditions_editor_' . random_string(12);
         $this->storedkeys = $stored ? editor_access::get_node_keys($stored->to_array()) : [];
@@ -83,7 +86,9 @@ class tree_editor implements renderable, templatable {
      * Without JavaScript the editor shows a message and the field keeps its value.
      *
      * When the form comes back with validation errors, the editor shows the tree that was submitted, so
-     * the changes are not lost; if that tree is not valid, it shows the saved one. A submitted node that is not
+     * the changes are not lost; if that tree is not valid, it shows the saved one. When neither can be read (a
+     * restore keeps such a tree, so that nobody enrols until a teacher fixes it) the editor says so and leaves the
+     * field alone until the teacher chooses to replace the conditions. A submitted node that is not
      * stored in the instance shows its summary only when the current user may reference what it names.
      *
      * Pass the method name and the instance id: the condition dialog asks the method's config capability and
@@ -114,9 +119,11 @@ class tree_editor implements renderable, templatable {
             array_unshift($candidates, $submitted);
         }
         $tree = tree::empty();
+        $invalid = true;
         foreach ($candidates as $candidate) {
             try {
                 $tree = tree::from_json($candidate);
+                $invalid = false;
                 break;
             } catch (\local_enrolconditions\invalid_tree_exception $e) {
                 continue;
@@ -127,7 +134,7 @@ class tree_editor implements renderable, templatable {
         } catch (\local_enrolconditions\invalid_tree_exception $e) {
             $stored = null;
         }
-        $editor = new self($tree, $fieldname, $context, $stored, $enrol, $instanceid);
+        $editor = new self($tree, $fieldname, $context, $stored, $enrol, $instanceid, $invalid);
         $mform->addElement('hidden', $fieldname);
         $mform->setType($fieldname, PARAM_NOTAGS);
         $mform->addElement('static', $fieldname . '_editor', $label, $OUTPUT->render($editor));
@@ -155,6 +162,7 @@ class tree_editor implements renderable, templatable {
             'contextid' => $this->context->id,
             'enrol' => $this->enrol,
             'instanceid' => $this->instanceid,
+            'invalid' => $this->invalid,
             'maxdepth' => tree::MAX_DEPTH,
             'types' => $types,
             'tree' => $this->with_summaries($this->tree->to_array()),

@@ -66,7 +66,9 @@ $string['conditionaction_help'] = 'O que acontece com uma inscrição feita por 
 
 **Exemplo**: suspender a inscrição, com "Reativar quando as condições voltarem a ser atendidas" marcada, num curso aberto aos membros de uma coorte: um membro removido da coorte perde o acesso, e o recupera com o seu trabalho ao voltar para ela.
 
-Sem efeito a menos que "Verificar as condições" tenha uma caixa marcada além de "Quando o usuário se inscreve (sempre)". Quando o resultado depende de uma condição que não pode ser avaliada (um tipo de condição desabilitado ou desinstalado, uma lista ou um arquivo ausente, uma lista que não pôde ser lida), a inscrição nunca muda. Alterar esta configuração não desfaz o que já foi feito.';
+Sem efeito a menos que "Verificar as condições" tenha uma caixa marcada além de "Quando o usuário se inscreve (sempre)". Quando o resultado depende de uma condição que não pode ser avaliada (um tipo de condição desabilitado ou desinstalado, uma lista ou um arquivo ausente, uma lista que não pôde ser lida), a inscrição nunca muda. Alterar esta configuração não desfaz o que já foi feito.
+
+Reativar a inscrição manualmente não é uma exceção às condições: a próxima verificação a suspende ou remove de novo. Para uma exceção, adicione uma condição que o usuário atenda, ou inscreva-o também por outro método, como a inscrição manual.';
 $string['conditionactionnone'] = 'Nada (apenas registrar)';
 $string['conditionactionremove'] = 'Remover a inscrição';
 $string['conditionactionsuspend'] = 'Suspender a inscrição';
@@ -92,12 +94,14 @@ $string['editorany'] = 'Qualquer uma destas';
 $string['editorchoosetype'] = 'Tipo de condição';
 $string['editoredit'] = 'Editar';
 $string['editorempty'] = 'Nenhuma condição.';
+$string['editorinvalid'] = 'As condições salvas não podem ser lidas, então ninguém consegue se inscrever por este método. Salvar este formulário as mantém como estão. Para definir as condições de novo, substitua-as: depois de salvo o formulário, um editor deixado sem condições permite que todos se inscrevam.';
 $string['editornoscript'] = 'O editor de condições precisa de JavaScript. As condições salvas são mantidas sem alteração.';
 $string['editornot'] = 'Não deve ser atendida';
 $string['editornotavailable'] = 'Esta condição se refere a algo que você não pode usar neste curso.';
 $string['editoroperator'] = 'Como combinar os itens deste grupo';
 $string['editorremove'] = 'Remover';
 $string['editorremovegroup'] = 'Remover grupo';
+$string['editorreplace'] = 'Substituir as condições';
 $string['editorunknowntype'] = 'O tipo de condição "{$a}" não está instalado. A autoinscrição é recusada enquanto ele estiver em uso.';
 $string['eventconditionsnotmet'] = 'Condições de inscrição não mais atendidas';
 $string['eventuserenrolmentreactivated'] = 'Inscrição de usuário reativada pelas condições';
@@ -126,6 +130,7 @@ $string['subplugintype_enrolcond'] = 'Condição';
 $string['subplugintype_enrolcond_plural'] = 'Condições';
 $string['treebadnode'] = 'Nó inválido na posição {$a}.';
 $string['treeconditionerror'] = '{$a->name}: {$a->error}';
+$string['treeemptygroup'] = 'Um grupo não tem condições. Adicione uma condição a ele ou remova o grupo.';
 $string['treeinvalid'] = 'Árvore de condições inválida: {$a}';
 $string['treeinvalidjson'] = 'As condições não são um JSON válido.';
 $string['treeroot'] = 'raiz';

@@ -35,6 +35,7 @@ $string['course_help'] = 'The course the user must have completed to meet the co
 **Example**: "Basic safety", so that only those who completed the safety course can enrol in the advanced one.
 
 When "Check the conditions" includes "When something the conditions depend on changes", completing that course re-checks the user\'s enrolments shortly after.';
+$string['courserestoring'] = 'The course of this condition is being restored; the condition is unknown until the restore ends.';
 $string['desc'] = 'You have completed the course {$a}';
 $string['descmissing'] = 'You have completed a course that no longer exists (id {$a})';
 $string['invalidcourse'] = 'Choose a course.';

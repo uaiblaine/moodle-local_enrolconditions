@@ -46,6 +46,22 @@ $observers = [
         'callback' => '\local_enrolconditions\observer::enrol_instance_deleted',
     ],
     [
+        // Once more after the commit, for the nodes that read the instances while the transaction was open.
+        'eventname' => '\core\event\enrol_instance_created',
+        'callback' => '\local_enrolconditions\observer::enrol_instance_committed',
+        'internal' => false,
+    ],
+    [
+        'eventname' => '\core\event\enrol_instance_updated',
+        'callback' => '\local_enrolconditions\observer::enrol_instance_committed',
+        'internal' => false,
+    ],
+    [
+        'eventname' => '\core\event\enrol_instance_deleted',
+        'callback' => '\local_enrolconditions\observer::enrol_instance_committed',
+        'internal' => false,
+    ],
+    [
         // Queues a re-check on the events observed by the conditions (check mode "events"); evaluates nothing.
         'eventname' => '*',
         'callback' => '\local_enrolconditions\observer::any_event',

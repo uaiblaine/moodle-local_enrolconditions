@@ -75,6 +75,11 @@ class condition extends base {
         if (!self::records_exist('course', $courseids)) {
             throw new \moodle_exception('missingcourse', 'enrolcond_courseenrolled');
         }
+        if (in_array((int) SITEID, $courseids, true)) {
+            // Nobody has an enrolment in the site course: validate_config() refuses it, and a restored tree may
+            // still name it.
+            throw new \moodle_exception('invalidcourse', 'enrolcond_courseenrolled');
+        }
         [$insql, $params] = $DB->get_in_or_equal($courseids, SQL_PARAMS_NAMED, 'course');
         $params['userid'] = $userid;
         $where = "ue.userid = :userid AND e.courseid $insql";
@@ -101,7 +106,16 @@ class condition extends base {
               WHERE $where",
             $params
         );
-        return $this->mode($config) === self::MODE_ALL ? $enrolled === count($courseids) : $enrolled > 0;
+        $met = $this->mode($config) === self::MODE_ALL ? $enrolled === count($courseids) : $enrolled > 0;
+        if (!$met && self::restore_running($courseids)) {
+            throw new \moodle_exception('courserestoring', 'enrolcond_courseenrolled');
+        }
+        return $met;
+    }
+
+    #[\Override]
+    public function get_tables(): array {
+        return ['course', 'user_enrolments', 'enrol', 'backup_controllers'];
     }
 
     #[\Override]

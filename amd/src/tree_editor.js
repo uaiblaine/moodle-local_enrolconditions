@@ -29,6 +29,7 @@ const FORM_CLASS = 'local_enrolconditions\\form\\condition_config';
 const STRING_KEYS = [
     'editorall', 'editorany', 'editornot', 'editoraddcondition', 'editoraddgroup', 'editoredit',
     'editorremove', 'editorremovegroup', 'editorempty', 'editorchoosetype', 'editoroperator',
+    'editorinvalid', 'editorreplace',
 ];
 
 /**
@@ -150,6 +151,21 @@ class TreeEditor {
     update() {
         this.field.value = serialise(this.root);
         this.render();
+    }
+
+    /**
+     * Says that the saved conditions cannot be read, and writes nothing until they are replaced on purpose.
+     *
+     * The field keeps the saved value: an empty editor in its place would store "no conditions" with the next save.
+     */
+    renderInvalid() {
+        const box = element('div', 'alert alert-warning', '');
+        box.append(element('p', '', this.strings.editorinvalid));
+        box.append(button(this.strings.editorreplace, 'btn-secondary', () => {
+            this.update();
+            this.container.querySelector('select').focus();
+        }));
+        this.container.replaceChildren(box);
     }
 
     /**
@@ -318,5 +334,9 @@ export const init = async(selector) => {
         strings[key] = values[i];
     });
     const editor = new TreeEditor(container, config, strings);
-    editor.update();
+    if (config.invalid) {
+        editor.renderInvalid();
+    } else {
+        editor.update();
+    }
 };

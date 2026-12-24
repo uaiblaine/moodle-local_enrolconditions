@@ -45,6 +45,7 @@ Quando "Verificar as condições" inclui "Quando algo de que as condições depe
 $string['invalidfield'] = 'Escolha um campo do perfil.';
 $string['invalidoperator'] = 'Escolha uma comparação.';
 $string['missingfield'] = 'O campo de perfil desta condição não existe mais; um professor precisa escolher outro.';
+$string['missingvalue'] = 'Esta condição compara com um valor vazio; um professor deve informar um.';
 $string['op_contains'] = 'contém';
 $string['op_doesnotcontain'] = 'não contém';
 $string['op_endswith'] = 'termina com';
